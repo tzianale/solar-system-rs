@@ -1,6 +1,20 @@
-# Solar System Simulator (Rust)
+# solar-system-rs
 
-A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator. No Unity needed.
+The solar system at its real positions for any date, and a sandbox with real Newtonian gravity.
+Written in Rust with [Bevy](https://bevyengine.org): a rewrite of my Unity semester project
+[SolarSystem_Simulator](https://github.com/tzianale/SolarSystem_Simulator) that needs no Unity.
+
+**Project page:** [tzialexis.ch/projects/solar-system-rs](https://tzialexis.ch/projects/solar-system-rs/)
+(live orrery and a small gravity sandbox in the browser)
+
+![The Explorer: the inner solar system with orbit lines, labels and the time bar](docs/screenshots/overview.jpg)
+
+| | |
+|---|---|
+| ![The Moon's shadow on North Africa, 2 August 2027](docs/screenshots/eclipse.jpg) | ![Saturn's rings in the planet's shadow](docs/screenshots/saturn.jpg) |
+| ![Jupiter and the Galilean moons](docs/screenshots/jupiter.jpg) | ![The Sandbox with the New body form](docs/screenshots/sandbox.jpg) |
+
+## Features
 
 - **Explorer:** the Sun, the nine planets and eight major moons (the Moon, Phobos, Deimos, Io,
   Europa, Ganymede, Callisto, Titan) at their real positions for any date, with orbit lines, a time
@@ -24,9 +38,17 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
 
 ## Run
 
+You need stable Rust (edition 2024, so 1.85 or newer) and a GPU with Vulkan, Metal or DX12.
+
 ```sh
+git clone https://github.com/tzianale/solar-system-rs
+cd solar-system-rs
 cargo run --release
 ```
+
+The first release build takes a few minutes (fat LTO). On Linux you also need the usual Bevy
+system libraries (Wayland/X11 and Vulkan; see Bevy's
+[Linux dependencies](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md)).
 
 All images are compiled into the binary, so `target/release/solar-system` can be copied anywhere
 and run on its own (about 73 MB).
