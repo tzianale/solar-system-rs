@@ -38,6 +38,8 @@ pub const MAX_MASS_KG: f64 = 1e35;
 /// Farthest a new body may start from the origin.
 pub const MAX_DISTANCE_AU: f64 = 1e5;
 pub const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
+/// Largest radius a body may have (shared with the save-file check).
+pub const MAX_RADIUS_KM: f64 = 1e9;
 
 /// Check the form; on success return (name, body in SI units, diameter in km).
 pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), String> {
@@ -61,6 +63,12 @@ pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), Stri
     let diameter = number("Diameter", &form.diameter_km)?;
     if diameter <= 0.0 {
         return Err("Diameter must be greater than zero".into());
+    }
+    if diameter / 2.0 >= MAX_RADIUS_KM {
+        return Err(format!(
+            "Diameter must be under {:e} km",
+            2.0 * MAX_RADIUS_KM
+        ));
     }
     let axis = ["x", "y", "z"];
     let mut pos = [0.0; 3];
@@ -1233,7 +1241,9 @@ mod tests {
 
     #[test]
     fn validate_new_body_rejects() {
-        let cases: [fn(&mut NewBodyForm); 10] = [
+        let cases: [fn(&mut NewBodyForm); 11] = [
+            // Bigger than a save file can hold.
+            |f| f.diameter_km = "3e9".into(),
             |f| f.name = "  ".into(),
             |f| f.mass_kg = "0".into(),
             |f| f.diameter_km = "-1".into(),

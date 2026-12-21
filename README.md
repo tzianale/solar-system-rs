@@ -55,8 +55,10 @@ and moon distances exactly to scale, with the camera reframing the selected body
 ## Saves
 
 Sandbox → **Save** writes one slot to your data folder (`~/.local/share/solar-system-sim/sandbox.json`
-on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on macOS). **Load** checks the file as
-strictly as the New body form before replacing the sandbox.
+on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on macOS). Save and Load apply the
+same limits as the New body form: a sandbox that has outgrown them (say, bodies merged past the
+mass limit) is not saved, and the previous save is kept. Load checks the file before replacing the
+sandbox.
 
 ## Tests
 

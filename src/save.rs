@@ -34,7 +34,7 @@ pub struct SandboxSave {
 /// Check a save the same way the New body form checks input.
 pub fn validate(save: &SandboxSave) -> Result<(), String> {
     use crate::physics::nbody::AU_M;
-    use crate::sandbox::{LIGHT_SPEED_M_S, MAX_DISTANCE_AU, MAX_MASS_KG};
+    use crate::sandbox::{LIGHT_SPEED_M_S, MAX_DISTANCE_AU, MAX_MASS_KG, MAX_RADIUS_KM};
     if save.version != SAVE_VERSION {
         return Err(format!(
             "Save is format {}, this app reads format {SAVE_VERSION}",
@@ -57,7 +57,7 @@ pub fn validate(save: &SandboxSave) -> Result<(), String> {
         if !(b.mass_kg.is_finite() && b.mass_kg > 0.0 && b.mass_kg <= MAX_MASS_KG) {
             return bad("mass out of range");
         }
-        if !(b.radius_km.is_finite() && b.radius_km > 0.0 && b.radius_km < 1e9) {
+        if !(b.radius_km.is_finite() && b.radius_km > 0.0 && b.radius_km < MAX_RADIUS_KM) {
             return bad("radius out of range");
         }
         if !b.pos.iter().all(|x| x.is_finite()) || len(b.pos) > MAX_DISTANCE_AU * AU_M {
@@ -93,7 +93,9 @@ pub fn default_path() -> Option<PathBuf> {
     Some(base.join("solar-system-sim").join("sandbox.json"))
 }
 
+/// Write the save, refusing (and leaving any existing save alone) if Load would reject it.
 pub fn write(path: &Path, save: &SandboxSave) -> Result<(), String> {
+    validate(save).map_err(|e| format!("Can't save: {e}"))?;
     let json = serde_json::to_string_pretty(save).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
@@ -169,6 +171,18 @@ mod tests {
         let path = temp_file("floats");
         write(&path, &s).unwrap();
         assert_eq!(read(&path).unwrap(), s);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn invalid_save_is_refused_and_the_old_save_kept() {
+        let path = temp_file("refuse");
+        write(&path, &save()).unwrap();
+        let mut bad = save();
+        bad.bodies[0].mass_kg = 1.00002e35; // e.g. after merging into a 1e35 kg body
+        let err = write(&path, &bad).unwrap_err();
+        assert!(err.contains("mass"), "{err}");
+        assert_eq!(read(&path).unwrap(), save(), "previous save untouched");
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 
