@@ -37,7 +37,7 @@ fn spawn_main_camera(mut commands: Commands) {
         MainCamera,
         Camera3d::default(),
         Projection::Perspective(PerspectiveProjection {
-            near: 0.05,
+            near: 1.0e-5,
             far: 200_000.0,
             ..default()
         }),
@@ -46,7 +46,7 @@ fn spawn_main_camera(mut commands: Commands) {
             radius: Some(OVERVIEW_RADIUS),
             pitch: Some(0.45),
             yaw: Some(0.0),
-            zoom_lower_limit: 0.5,
+            zoom_lower_limit: 1.0e-4,
             zoom_upper_limit: Some(20_000.0),
             zoom_sensitivity: 1.5,
             ..default()
@@ -72,6 +72,7 @@ fn follow_selected(
     mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
     mut last: Local<Option<Entity>>,
     mut locked: Local<bool>,
+    mode: Res<crate::scale::SizeMode>,
 ) {
     let Some(entity) = selected.0 else {
         *last = None;
@@ -86,12 +87,18 @@ fn follow_selected(
         return;
     };
     let pos = transform.translation;
+    let is_sun = body.builtin && body.name == "Sun";
+    // Size from the mode directly: the body's own radius may update later this frame.
+    let frame = crate::scale::display_radius(body.radius_km, is_sun, *mode) * 8.0;
     if *last != Some(entity) {
-        cam.target_radius = body.radius * 8.0;
         *last = Some(entity);
         *locked = false;
+        cam.target_radius = frame;
+    } else if mode.is_changed() {
+        cam.target_radius = frame;
     }
-    if !*locked && cam.focus.distance(pos) < body.radius {
+    // Glide until close, then lock on so fast-moving bodies don't trail.
+    if !*locked && cam.focus.distance(pos) < frame {
         *locked = true;
     }
     cam.target_focus = pos;
@@ -174,6 +181,7 @@ mod tests {
         let fake = BodyMarker {
             name: "Earth".into(),
             radius: 1.0,
+            radius_km: 6378.0,
             builtin: false,
         };
         app.world_mut().spawn(fake);
@@ -182,6 +190,7 @@ mod tests {
             .spawn(BodyMarker {
                 name: "Earth".into(),
                 radius: 2.0,
+                radius_km: 6378.0,
                 builtin: true,
             })
             .id();

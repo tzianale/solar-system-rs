@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 
 macro_rules! bundled {
     ($path:literal) => {
-        ($path, include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/", $path)))
+        (
+            $path,
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/", $path)),
+        )
     };
 }
 
@@ -51,7 +54,9 @@ impl Plugin for BundledAssetsPlugin {
     fn build(&self, app: &mut App) {
         let registry = app.world().resource::<EmbeddedAssetRegistry>();
         for (path, bytes) in ASSETS {
-            let full = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets").join(path);
+            let full = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("assets")
+                .join(path);
             registry.insert_asset(full, Path::new(path), *bytes);
         }
     }
@@ -65,9 +70,18 @@ mod tests {
 
     #[test]
     fn every_texture_the_app_uses_is_bundled() {
-        let mut needed: Vec<String> = planet_table().iter().filter_map(|(n, _)| texture_path(n)).collect();
+        let mut needed: Vec<String> = planet_table()
+            .iter()
+            .filter_map(|(n, _)| texture_path(n))
+            .collect();
         needed.extend(texture_path("Sun"));
-        needed.extend(["textures/2k_saturn_ring_alpha.png", "skybox/stars_cubemap.png"].map(String::from));
+        needed.extend(
+            [
+                "textures/2k_saturn_ring_alpha.png",
+                "skybox/stars_cubemap.png",
+            ]
+            .map(String::from),
+        );
         for path in needed {
             assert!(is_bundled(&path), "{path} is not bundled");
         }
@@ -75,6 +89,9 @@ mod tests {
 
     #[test]
     fn asset_paths_use_embedded_source() {
-        assert_eq!(asset("textures/2k_sun.jpg"), "embedded://textures/2k_sun.jpg");
+        assert_eq!(
+            asset("textures/2k_sun.jpg"),
+            "embedded://textures/2k_sun.jpg"
+        );
     }
 }

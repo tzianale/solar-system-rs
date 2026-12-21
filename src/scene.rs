@@ -1,6 +1,7 @@
 //! Shared 3D scene pieces: body meshes, Sun light, skybox, selection.
 
 use crate::camera::MainCamera;
+use crate::scale::{SizeMode, display_radius};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
 use bevy::light::Skybox;
@@ -29,7 +30,10 @@ pub fn texture_path(name: &str) -> Option<String> {
 #[derive(Component, Debug, Clone)]
 pub struct BodyMarker {
     pub name: String,
+    /// Current drawn radius in world units (set from `radius_km` and the [`SizeMode`]).
     pub radius: f32,
+    /// True equatorial radius.
+    pub radius_km: f64,
     /// The real Sun or a real planet (not a user-made body).
     pub builtin: bool,
 }
@@ -48,6 +52,8 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MeshPickingPlugin)
             .init_resource::<Selected>()
+            .init_resource::<SizeMode>()
+            .add_systems(Update, apply_size_mode)
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
                 brightness: 250.0,
@@ -88,20 +94,20 @@ pub struct BodySpawner<'w, 's> {
 impl BodySpawner<'_, '_> {
     /// Spawn a body sphere at the origin; the caller's mode systems move it.
     /// The Sun gets an unlit emissive material and the scene's point light.
-    pub fn spawn(&mut self, name: &str, radius_world: f32, color: Color) -> Entity {
+    pub fn spawn(&mut self, name: &str, radius_km: f64, color: Color) -> Entity {
         spawn_body(
             &mut self.commands,
             &mut self.meshes,
             &mut self.materials,
             &self.assets,
             name,
-            radius_world,
+            radius_km,
             color,
         )
     }
 
     /// A user-made body: plain coloured sphere, no texture, light or rings, whatever its name.
-    pub fn spawn_custom(&mut self, name: &str, radius_world: f32, color: Color) -> Entity {
+    pub fn spawn_custom(&mut self, name: &str, radius_km: f64, color: Color) -> Entity {
         let material = StandardMaterial {
             base_color: color,
             perceptual_roughness: 0.9,
@@ -112,11 +118,12 @@ impl BodySpawner<'_, '_> {
             .spawn((
                 BodyMarker {
                     name: name.to_string(),
-                    radius: radius_world,
+                    radius: 1.0,
+                    radius_km,
                     builtin: false,
                 },
                 LineColor(color),
-                Mesh3d(self.meshes.add(planet_mesh(radius_world))),
+                Mesh3d(self.meshes.add(planet_mesh(1.0))),
                 MeshMaterial3d(self.materials.add(material)),
                 Transform::default(),
             ))
@@ -130,10 +137,11 @@ fn spawn_body(
     materials: &mut Assets<StandardMaterial>,
     assets: &AssetServer,
     name: &str,
-    radius_world: f32,
+    radius_km: f64,
     color: Color,
 ) -> Entity {
-    let texture: Option<Handle<Image>> = texture_path(name).map(|p| assets.load(crate::bundle::asset(&p)));
+    let texture: Option<Handle<Image>> =
+        texture_path(name).map(|p| assets.load(crate::bundle::asset(&p)));
     let is_sun = name == "Sun";
     let material = if is_sun {
         StandardMaterial {
@@ -161,10 +169,11 @@ fn spawn_body(
         BodyMarker {
             builtin: true,
             name: name.to_string(),
-            radius: radius_world,
+            radius: 1.0,
+            radius_km,
         },
         LineColor(color),
-        Mesh3d(meshes.add(planet_mesh(radius_world))),
+        Mesh3d(meshes.add(planet_mesh(1.0))),
         MeshMaterial3d(materials.add(material)),
         Transform::default(),
     ));
@@ -172,14 +181,16 @@ fn spawn_body(
         entity.with_child(PointLight {
             intensity: 1.5e9,
             range: 1.0e6,
-            radius: radius_world,
+            radius: 0.5,
             shadow_maps_enabled: false,
             ..default()
         });
     }
     if name == "Saturn" {
         let ring = materials.add(StandardMaterial {
-            base_color_texture: Some(assets.load(crate::bundle::asset("textures/2k_saturn_ring_alpha.png"))),
+            base_color_texture: Some(
+                assets.load(crate::bundle::asset("textures/2k_saturn_ring_alpha.png")),
+            ),
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
@@ -187,12 +198,24 @@ fn spawn_body(
             ..default()
         });
         entity.with_child((
-            Mesh3d(meshes.add(ring_mesh(radius_world * 1.24, radius_world * 2.27, 128))),
+            Mesh3d(meshes.add(ring_mesh(1.24, 2.27, 128))),
             MeshMaterial3d(ring),
             Pickable::IGNORE,
         ));
     }
     entity.id()
+}
+
+/// Size every body for the current [`SizeMode`] (meshes are unit spheres).
+pub fn apply_size_mode(mode: Res<SizeMode>, mut bodies: Query<(&mut BodyMarker, &mut Transform)>) {
+    for (mut body, mut t) in &mut bodies {
+        let is_sun = body.builtin && body.name == "Sun";
+        let r = display_radius(body.radius_km, is_sun, *mode);
+        if body.radius != r {
+            body.radius = r;
+        }
+        t.scale = Vec3::splat(r);
+    }
 }
 
 /// UV sphere with its poles on Y (north = +Y = top of the texture), as the planet
@@ -382,6 +405,7 @@ mod tests {
             .spawn(BodyMarker {
                 name: "Mars".into(),
                 radius: 1.0,
+                radius_km: 3396.0,
                 builtin: true,
             })
             .id();
@@ -438,6 +462,28 @@ mod tests {
             c.iter()
                 .any(|child| app.world().get::<PointLight>(child).is_some())
         })
+    }
+
+    #[test]
+    fn size_mode_rescales_bodies() {
+        use crate::scale::SizeMode;
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = spawn_app();
+        app.init_resource::<SizeMode>();
+        let earth = app
+            .world_mut()
+            .run_system_once(|mut s: BodySpawner| s.spawn("Earth", 6378.0, Color::WHITE))
+            .unwrap();
+        app.world_mut().run_system_once(apply_size_mode).unwrap();
+        assert_eq!(
+            app.world().get::<Transform>(earth).unwrap().scale,
+            Vec3::splat(2.0)
+        );
+        assert_eq!(app.world().get::<BodyMarker>(earth).unwrap().radius, 2.0);
+        *app.world_mut().resource_mut::<SizeMode>() = SizeMode::True;
+        app.world_mut().run_system_once(apply_size_mode).unwrap();
+        let s = app.world().get::<Transform>(earth).unwrap().scale.x;
+        assert!((s - 0.004_263_4).abs() < 1e-6, "scale {s}");
     }
 
     #[test]

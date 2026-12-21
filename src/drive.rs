@@ -29,14 +29,31 @@ pub struct DriveScript {
 }
 
 fn parse_key(name: &str) -> Option<(KeyCode, Key)> {
+    const DIGITS: [KeyCode; 10] = [
+        KeyCode::Digit0,
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+    ];
+    let letter = |code: KeyCode, c: &str| (code, Key::Character(c.into()));
     Some(match name {
         "Enter" => (KeyCode::Enter, Key::Enter),
         "Escape" => (KeyCode::Escape, Key::Escape),
         "Backspace" => (KeyCode::Backspace, Key::Backspace),
-        "Digit0" => (KeyCode::Digit0, Key::Character("0".into())),
-        "Digit3" => (KeyCode::Digit3, Key::Character("3".into())),
-        "Digit4" => (KeyCode::Digit4, Key::Character("4".into())),
-        _ => return None,
+        "Space" => (KeyCode::Space, Key::Space),
+        "KeyR" => letter(KeyCode::KeyR, "r"),
+        "KeyL" => letter(KeyCode::KeyL, "l"),
+        "KeyB" => letter(KeyCode::KeyB, "b"),
+        _ => {
+            let d: usize = name.strip_prefix("Digit")?.parse().ok()?;
+            (*DIGITS.get(d)?, Key::Character(d.to_string().into()))
+        }
     })
 }
 

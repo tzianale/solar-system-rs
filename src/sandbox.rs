@@ -5,7 +5,7 @@ use crate::explorer::{MAX_RATE, MIN_RATE, SimClock, advance};
 use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
-use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
+use crate::scale::AU_TO_WORLD;
 use crate::scene::{
     BodyMarker, BodySpawner, LineColor, Selected, body_rotation, default_color, radius_km,
 };
@@ -126,7 +126,7 @@ fn handle_add_body(
     mut world: ResMut<SandboxWorld>,
 ) {
     for req in requests.read() {
-        let radius = render_radius(req.diameter_km / 2.0);
+        let radius = req.diameter_km / 2.0;
         let e = spawn_sandbox_body(
             &mut spawner,
             &req.name,
@@ -173,7 +173,7 @@ impl Plugin for SandboxPlugin {
             )
             .add_systems(
                 EguiPrimaryContextPass,
-                sandbox_ui.run_if(in_state(AppState::Sandbox)),
+                (sandbox_time_bar, sandbox_ui).run_if(in_state(AppState::Sandbox)),
             );
     }
 }
@@ -185,15 +185,15 @@ fn to_world(pos_m: DVec3) -> Vec3 {
 fn spawn_sandbox_body(
     spawner: &mut BodySpawner,
     name: &str,
-    radius: f32,
+    radius_km: f64,
     color: Color,
     pos: DVec3,
     builtin: bool,
 ) -> Entity {
     let e = if builtin {
-        spawner.spawn(name, radius, color)
+        spawner.spawn(name, radius_km, color)
     } else {
-        spawner.spawn_custom(name, radius, color)
+        spawner.spawn_custom(name, radius_km, color)
     };
     spawner.commands.entity(e).insert((
         Transform::from_translation(to_world(pos)),
@@ -208,11 +208,7 @@ fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
     spawner.commands.insert_resource(clock);
     *world = SandboxWorld::default();
     for (name, body) in solar_system_initial(clock.days_since_j2000) {
-        let radius = if name == "Sun" {
-            SUN_RENDER_RADIUS
-        } else {
-            render_radius(radius_km(&name).unwrap_or(3000.0))
-        };
+        let radius = radius_km(&name).unwrap_or(3000.0);
         let e = spawn_sandbox_body(
             &mut spawner,
             &name,
@@ -333,17 +329,13 @@ fn draw_trails(mut gizmos: Gizmos, trails: Query<(&Transform, &Trail, &LineColor
     }
 }
 
-fn sandbox_ui(
+fn sandbox_time_bar(
     mut contexts: EguiContexts,
-    mut commands: Commands,
-    mut add: MessageWriter<AddBody>,
-    mut world: ResMut<SandboxWorld>,
-    mut state: ResMut<FormState>,
     mut clock: ResMut<SimClock>,
-    mut selected: ResMut<Selected>,
+    world: Res<SandboxWorld>,
+    mut size_mode: ResMut<crate::scale::SizeMode>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
-
     egui::Window::new("time")
         .title_bar(false)
         .resizable(false)
@@ -375,9 +367,24 @@ fn sandbox_ui(
                         .fixed_decimals(1),
                 );
                 ui.separator();
+                crate::ui::view_controls(ui, &mut size_mode);
+                ui.separator();
                 ui.label(format!("{} bodies", world.bodies.len()));
             });
         });
+
+    Ok(())
+}
+
+fn sandbox_ui(
+    mut contexts: EguiContexts,
+    mut commands: Commands,
+    mut add: MessageWriter<AddBody>,
+    mut world: ResMut<SandboxWorld>,
+    mut state: ResMut<FormState>,
+    mut selected: ResMut<Selected>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?;
 
     let state = &mut *state;
     egui::Window::new("New body")

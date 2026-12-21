@@ -37,14 +37,52 @@ impl PlanetInfoDb {
     }
 }
 
+/// Keyboard shortcuts for view options: R toggles real sizes.
+pub fn view_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    typing: Res<crate::app::TextInputFocused>,
+    mut mode: ResMut<crate::scale::SizeMode>,
+) {
+    use crate::scale::SizeMode;
+    if typing.0 {
+        return;
+    }
+    if keys.just_pressed(KeyCode::KeyR) {
+        *mode = match *mode {
+            SizeMode::Enlarged => SizeMode::True,
+            SizeMode::True => SizeMode::Enlarged,
+        };
+    }
+}
+
+/// View options shown in both modes' time bars.
+pub fn view_controls(ui: &mut egui::Ui, mode: &mut ResMut<crate::scale::SizeMode>) {
+    use crate::scale::SizeMode;
+    let mut real = **mode == SizeMode::True;
+    if ui
+        .checkbox(&mut real, "Real sizes")
+        .on_hover_text("R: true-scale bodies and moon distances")
+        .changed()
+    {
+        // Only write on a real change, so change detection stays meaningful.
+        mode.set_if_neq(if real {
+            SizeMode::True
+        } else {
+            SizeMode::Enlarged
+        });
+    }
+}
+
 pub struct InfoPanelPlugin;
 
 impl Plugin for InfoPanelPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PlanetInfoDb>().add_systems(
-            EguiPrimaryContextPass,
-            (info_panel, help_hint).run_if(not(in_state(AppState::Menu))),
-        );
+        app.init_resource::<PlanetInfoDb>()
+            .add_systems(Update, view_keys.run_if(not(in_state(AppState::Menu))))
+            .add_systems(
+                EguiPrimaryContextPass,
+                (info_panel, help_hint).run_if(not(in_state(AppState::Menu))),
+            );
     }
 }
 
@@ -103,7 +141,7 @@ fn help_hint(mut contexts: EguiContexts) -> Result {
         .interactable(false)
         .show(ctx, |ui| {
             ui.label(
-                egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · Esc menu")
+                egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · R real sizes · Esc menu")
                     .small()
                     .color(egui::Color32::from_gray(150)),
             );
@@ -116,16 +154,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn r_key_toggles_real_sizes() {
+        use crate::app::TextInputFocused;
+        use crate::scale::SizeMode;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<SizeMode>()
+            .init_resource::<TextInputFocused>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, view_keys);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyR);
+        app.update();
+        assert_eq!(*app.world().resource::<SizeMode>(), SizeMode::True);
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.release(KeyCode::KeyR);
+        keys.clear();
+        keys.press(KeyCode::KeyR);
+        app.update();
+        assert_eq!(*app.world().resource::<SizeMode>(), SizeMode::Enlarged);
+    }
+
+    #[test]
     fn user_body_named_like_a_planet_gets_no_planet_facts() {
         let db = PlanetInfoDb::default();
         let real = BodyMarker {
             name: "Earth".into(),
             radius: 2.0,
+            radius_km: 6378.0,
             builtin: true,
         };
         let fake = BodyMarker {
             name: "Earth".into(),
             radius: 2.0,
+            radius_km: 6378.0,
             builtin: false,
         };
         assert!(db.for_body(&real).is_some());

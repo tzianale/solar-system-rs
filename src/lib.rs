@@ -1,4 +1,5 @@
 pub mod app;
+pub mod bundle;
 pub mod camera;
 pub mod data;
 pub mod drive;
@@ -9,4 +10,3 @@ pub mod sandbox;
 pub mod scale;
 pub mod scene;
 pub mod ui;
-pub mod bundle;

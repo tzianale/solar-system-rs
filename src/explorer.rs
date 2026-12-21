@@ -5,7 +5,7 @@ use crate::physics::kepler::{
     date_from_days, days_since_j2000, heliocentric_position, orbital_period_days,
 };
 use crate::physics::planets::{KeplerElements, planet_table};
-use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
+use crate::scale::AU_TO_WORLD;
 use crate::scene::{BodySpawner, LineColor, body_rotation, default_color, radius_km};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -121,15 +121,18 @@ fn setup(mut spawner: BodySpawner, mut date_input: ResMut<DateInput>) {
     spawner.commands.insert_resource(SimClock::now());
     *date_input = DateInput::default();
 
-    let sun = spawner.spawn("Sun", SUN_RENDER_RADIUS, default_color("Sun"));
+    let sun = spawner.spawn(
+        "Sun",
+        radius_km("Sun").unwrap_or(696_000.0),
+        default_color("Sun"),
+    );
     spawner
         .commands
         .entity(sun)
         .insert(DespawnOnExit(AppState::Explorer));
 
     for (name, elements) in planet_table() {
-        let radius = render_radius(radius_km(name).unwrap_or(3000.0));
-        let e = spawner.spawn(name, radius, default_color(name));
+        let e = spawner.spawn(name, radius_km(name).unwrap_or(3000.0), default_color(name));
         spawner.commands.entity(e).insert((
             KeplerBody(elements),
             OrbitPath {
@@ -187,6 +190,7 @@ fn time_bar(
     mut contexts: EguiContexts,
     mut clock: ResMut<SimClock>,
     mut input: ResMut<DateInput>,
+    mut size_mode: ResMut<crate::scale::SizeMode>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let input = &mut *input;
@@ -223,6 +227,8 @@ fn time_bar(
                 if ui.button("Today").clicked() {
                     clock.days_since_j2000 = days_since_j2000(Utc::now());
                 }
+                ui.separator();
+                crate::ui::view_controls(ui, &mut size_mode);
                 ui.separator();
                 ui.label("Go to");
                 let invalid_before = input.invalid;
