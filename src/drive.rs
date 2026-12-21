@@ -18,6 +18,8 @@ enum Action {
     Release,
     Type(String),
     Key(KeyCode, Key, u32),
+    /// Press (true) or release (false) a key, to hold it in between.
+    Hold(KeyCode, Key, bool),
     Shot(String),
     /// Turn the camera by (yaw, pitch) degrees.
     Orbit(f32, f32),
@@ -53,6 +55,17 @@ fn parse_key(name: &str) -> Option<(KeyCode, Key)> {
         "KeyT" => letter(KeyCode::KeyT, "t"),
         "KeyL" => letter(KeyCode::KeyL, "l"),
         "KeyB" => letter(KeyCode::KeyB, "b"),
+        "KeyW" => letter(KeyCode::KeyW, "w"),
+        "KeyA" => letter(KeyCode::KeyA, "a"),
+        "KeyS" => letter(KeyCode::KeyS, "s"),
+        "KeyD" => letter(KeyCode::KeyD, "d"),
+        "KeyQ" => letter(KeyCode::KeyQ, "q"),
+        "KeyE" => letter(KeyCode::KeyE, "e"),
+        "KeyZ" => letter(KeyCode::KeyZ, "z"),
+        "KeyX" => letter(KeyCode::KeyX, "x"),
+        "KeyC" => letter(KeyCode::KeyC, "c"),
+        "ShiftLeft" => (KeyCode::ShiftLeft, Key::Shift),
+        "ControlLeft" => (KeyCode::ControlLeft, Key::Control),
         _ => {
             let d: usize = name.strip_prefix("Digit")?.parse().ok()?;
             (*DIGITS.get(d)?, Key::Character(d.to_string().into()))
@@ -86,6 +99,10 @@ impl DriveScript {
                     let (code, key) = it.next().and_then(parse_key).ok_or_else(bad)?;
                     let count = it.next().and_then(|c| c.parse().ok()).unwrap_or(1);
                     steps.push((t, Action::Key(code, key, count)));
+                }
+                "hold" | "release" => {
+                    let (code, key) = parse_key(rest).ok_or_else(bad)?;
+                    steps.push((t, Action::Hold(code, key, action == "hold")));
                 }
                 "shot" => steps.push((t, Action::Shot(rest.to_string()))),
                 "orbit" => {
@@ -185,6 +202,14 @@ pub fn run_script(
                 keys.write(key_event(window, code, key.clone(), ButtonState::Released));
             }
         }
+        Action::Hold(code, key, down) => {
+            let state = if down {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            };
+            keys.write(key_event(window, code, key, state));
+        }
         Action::Shot(path) => {
             commands
                 .spawn(Screenshot::primary_window())
@@ -225,6 +250,15 @@ mod tests {
         assert!(matches!(
             s.steps[3].1,
             Action::Key(KeyCode::Backspace, _, 4)
+        ));
+        let held = DriveScript::parse("1 hold KeyW\n2 release KeyW").unwrap();
+        assert!(matches!(
+            held.steps[0].1,
+            Action::Hold(KeyCode::KeyW, _, true)
+        ));
+        assert!(matches!(
+            held.steps[1].1,
+            Action::Hold(KeyCode::KeyW, _, false)
         ));
         assert!(DriveScript::parse("1 click 10").is_err());
         assert!(DriveScript::parse("x quit").is_err());

@@ -7,6 +7,7 @@ pub mod data;
 pub mod drive;
 pub mod earth;
 pub mod explorer;
+pub mod flight;
 pub mod labels;
 pub mod menu;
 pub mod physics;

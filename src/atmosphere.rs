@@ -66,6 +66,7 @@ pub fn add_atmosphere(
         MeshMaterial3d(material),
         Transform::default(),
         Pickable::IGNORE,
+        bevy::light::NotShadowCaster,
     ));
 }
 
@@ -149,6 +150,11 @@ mod tests {
         for e in [jupiter, moon] {
             assert!(!has_atmosphere(&app, e));
         }
+        // Glow, not matter: a shell must not shade its own planet.
+        let mut shells = app
+            .world_mut()
+            .query_filtered::<Has<bevy::light::NotShadowCaster>, With<Atmosphere>>();
+        assert!(shells.iter(app.world()).all(|no_shadow| no_shadow));
     }
 
     #[test]
