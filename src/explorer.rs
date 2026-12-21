@@ -6,7 +6,7 @@ use crate::physics::kepler::{
 };
 use crate::physics::moons::{MoonElements, moon_table};
 use crate::physics::planets::{KeplerElements, planet_table};
-use crate::scale::{AU_TO_WORLD, SizeMode, display_radius};
+use crate::scale::{AU_TO_WORLD, SizeMode, WorldOrigin, display_radius};
 use crate::scene::{
     BodyMarker, BodySpawner, LineColor, body_rotation, default_color, moon_world_offset, radius_km,
 };
@@ -74,7 +74,8 @@ struct KeplerBody(&'static KeplerElements);
 /// Cached closed orbit line in world coordinates.
 #[derive(Component, Default)]
 struct OrbitPath {
-    points: Vec<Vec3>,
+    /// World units, full precision (re-centred on the origin when drawn).
+    points: Vec<crate::physics::DVec3>,
     computed_at: f64,
 }
 
@@ -111,6 +112,7 @@ impl Plugin for ExplorerPlugin {
                 Update,
                 (
                     tick_clock,
+                    update_origin,
                     place_planets,
                     place_moons,
                     draw_orbits,
@@ -273,27 +275,57 @@ pub fn playback_controls(ui: &mut egui::Ui, clock: &mut SimClock) {
     );
 }
 
+/// Centre the drawn world on the selected body (its planet, for a moon).
+fn update_origin(
+    clock: Res<SimClock>,
+    selected: Res<crate::scene::Selected>,
+    planets: Query<&KeplerBody>,
+    moons: Query<&MoonOf>,
+    mut origin: ResMut<WorldOrigin>,
+) {
+    let anchor = selected
+        .0
+        .map(|e| moons.get(e).map_or(e, |m| m.parent))
+        .and_then(|e| planets.get(e).ok());
+    let new = anchor.map_or(crate::physics::DVec3::ZERO, |k| {
+        heliocentric_position(k.0, clock.days_since_j2000) * AU_TO_WORLD
+    });
+    origin.set_if_neq(WorldOrigin(new));
+}
+
 fn tick_clock(time: Res<Time>, mut clock: ResMut<SimClock>) {
     advance(&mut clock, time.delta_secs_f64());
 }
 
-fn to_world(au: crate::physics::DVec3) -> Vec3 {
-    (au * AU_TO_WORLD).as_vec3()
+/// Position in world units, full precision (before re-centring on the origin).
+fn to_world_f64(au: crate::physics::DVec3) -> crate::physics::DVec3 {
+    au * AU_TO_WORLD
 }
 
 fn place_planets(
     clock: Res<SimClock>,
+    origin: Res<WorldOrigin>,
     mut planets: Query<(&KeplerBody, &BodyMarker, &mut Transform)>,
+    mut sun: Query<(&BodyMarker, &mut Transform), (Without<KeplerBody>, Without<MoonOf>)>,
 ) {
     let d = clock.days_since_j2000;
+    // The Sun sits at the true origin, so it is drawn at minus the re-centring offset.
+    for (marker, mut transform) in &mut sun {
+        if marker.builtin && marker.name == "Sun" {
+            transform.translation = (-origin.0).as_vec3();
+            transform.rotation = body_rotation("Sun", d);
+        }
+    }
     for (body, marker, mut transform) in &mut planets {
-        transform.translation = to_world(heliocentric_position(body.0, d));
+        transform.translation =
+            (to_world_f64(heliocentric_position(body.0, d)) - origin.0).as_vec3();
         transform.rotation = body_rotation(&marker.name, d);
     }
 }
 
 fn draw_orbits(
     clock: Res<SimClock>,
+    origin: Res<WorldOrigin>,
     mut gizmos: Gizmos,
     mut paths: Query<(&KeplerBody, &LineColor, &mut OrbitPath)>,
 ) {
@@ -303,7 +335,7 @@ fn draw_orbits(
             let period = orbital_period_days(body.0.elements[0]);
             path.points = (0..=ORBIT_POINTS)
                 .map(|i| {
-                    to_world(heliocentric_position(
+                    to_world_f64(heliocentric_position(
                         body.0,
                         d + period * i as f64 / ORBIT_POINTS as f64,
                     ))
@@ -311,7 +343,8 @@ fn draw_orbits(
                 .collect();
             path.computed_at = d;
         }
-        gizmos.linestrip(path.points.iter().copied(), color.0.with_alpha(0.6));
+        let points = path.points.iter().map(|p| (*p - origin.0).as_vec3());
+        gizmos.linestrip(points, color.0.with_alpha(0.6));
     }
 }
 
@@ -382,6 +415,111 @@ fn time_bar(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn sun_moves_with_the_origin() {
+        use crate::scene::Selected;
+        let mut app = App::new();
+        app.insert_resource(SimClock {
+            days_since_j2000: 9000.0,
+            days_per_sec: 1.0,
+            paused: true,
+            reverse: false,
+        })
+        .init_resource::<Selected>()
+        .init_resource::<WorldOrigin>()
+        .add_systems(Update, (update_origin, place_planets).chain());
+        let marker = |name: &str| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: 1.0,
+            builtin: true,
+        };
+        let sun = app
+            .world_mut()
+            .spawn((marker("Sun"), Transform::default()))
+            .id();
+        let mars_el = &planet_table().iter().find(|(n, _)| *n == "Mars").unwrap().1;
+        let mars = app
+            .world_mut()
+            .spawn((KeplerBody(mars_el), marker("Mars"), Transform::default()))
+            .id();
+        app.world_mut().resource_mut::<Selected>().0 = Some(mars);
+        app.update();
+        let origin = app.world().resource::<WorldOrigin>().0;
+        assert!(origin.length() > 100.0);
+        let sun_at = app.world().get::<Transform>(sun).unwrap().translation;
+        assert!(
+            (sun_at + origin.as_vec3()).length() < 1e-3,
+            "Sun drawn at {sun_at}, origin {origin}"
+        );
+    }
+
+    #[test]
+    fn selected_moon_is_placed_precisely_in_real_sizes() {
+        use crate::physics::moons::moon;
+        use crate::scene::Selected;
+        let d = 9000.0;
+        let mut app = App::new();
+        app.insert_resource(SimClock {
+            days_since_j2000: d,
+            days_per_sec: 1.0,
+            paused: true,
+            reverse: false,
+        })
+        .insert_resource(SizeMode::True)
+        .init_resource::<Selected>()
+        .init_resource::<WorldOrigin>()
+        .add_systems(Update, (update_origin, place_planets, place_moons).chain());
+        let mars_el = &planet_table().iter().find(|(n, _)| *n == "Mars").unwrap().1;
+        let marker = |name: &str, r: f64| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: r,
+            builtin: true,
+        };
+        let mars = app
+            .world_mut()
+            .spawn((
+                KeplerBody(mars_el),
+                marker("Mars", 3396.0),
+                Transform::default(),
+            ))
+            .id();
+        let phobos_el = moon("Phobos").unwrap();
+        let phobos = app
+            .world_mut()
+            .spawn((
+                MoonOf {
+                    parent: mars,
+                    elements: phobos_el,
+                },
+                marker("Phobos", 11.27),
+                Transform::default(),
+            ))
+            .id();
+        app.world_mut().resource_mut::<Selected>().0 = Some(phobos);
+        app.update();
+        app.update();
+        let pos = |e| app.world().get::<Transform>(e).unwrap().translation;
+        let got = pos(phobos) - pos(mars);
+        let want = moon_world_offset(
+            phobos_el,
+            d,
+            3396.0,
+            display_radius(3396.0, false, SizeMode::True),
+            SizeMode::True,
+        );
+        assert!(
+            pos(phobos).length() < 0.1,
+            "Phobos drawn near the origin, at {}",
+            pos(phobos)
+        );
+        assert!(
+            (got - want).length() / want.length() < 1e-5,
+            "offset {got} vs {want}"
+        );
+    }
 
     #[test]
     fn space_pauses_and_t_reverses_unless_typing() {

@@ -61,6 +61,7 @@ impl Plugin for ScenePlugin {
         app.add_plugins(MeshPickingPlugin)
             .init_resource::<Selected>()
             .init_resource::<SizeMode>()
+            .init_resource::<crate::scale::WorldOrigin>()
             .add_systems(Update, apply_size_mode)
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,

@@ -6,7 +6,7 @@ use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
 use crate::save::{SAVE_VERSION, SandboxSave, SavedBody};
-use crate::scale::{AU_TO_WORLD, SizeMode, display_radius, moon_display_offset};
+use crate::scale::{AU_TO_WORLD, SizeMode, WorldOrigin, display_radius, moon_display_offset};
 use crate::scene::{
     BodyMarker, BodySpawner, LineColor, Selected, body_rotation, default_color, radius_km,
 };
@@ -185,7 +185,8 @@ impl SandboxWorld {
 }
 
 #[derive(Component, Default)]
-struct Trail(VecDeque<Vec3>);
+/// Past positions, world units at full precision (re-centred when drawn).
+struct Trail(VecDeque<DVec3>);
 
 /// Request to add a validated body to the running sandbox.
 #[derive(Message, Debug, Clone)]
@@ -245,6 +246,7 @@ impl Plugin for SandboxPlugin {
                     handle_save_load,
                     simulate,
                     resolve_collisions,
+                    update_origin,
                     place_bodies,
                     update_trails,
                     draw_trails,
@@ -259,8 +261,14 @@ impl Plugin for SandboxPlugin {
     }
 }
 
-fn to_world(pos_m: DVec3) -> Vec3 {
-    (pos_m / AU_M * AU_TO_WORLD).as_vec3()
+/// Position in world units, full precision (before re-centring on the origin).
+fn world_f64(pos_m: DVec3) -> DVec3 {
+    pos_m / AU_M * AU_TO_WORLD
+}
+
+/// Drawn position: world units relative to the origin.
+fn to_world(pos_m: DVec3, origin: &WorldOrigin) -> Vec3 {
+    (world_f64(pos_m) - origin.0).as_vec3()
 }
 
 fn spawn_sandbox_body(
@@ -279,7 +287,7 @@ fn spawn_sandbox_body(
     };
     let mut entity = spawner.commands.entity(e);
     entity.insert((
-        Transform::from_translation(to_world(pos)),
+        Transform::from_translation(to_world(pos, &WorldOrigin::default())),
         DespawnOnExit(AppState::Sandbox),
     ));
     if trail {
@@ -594,9 +602,24 @@ fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<Sand
     clock.days_since_j2000 -= (wanted - done) / 86_400.0;
 }
 
+/// Centre the drawn world on the selected body (its planet, for a moon).
+fn update_origin(
+    world: Res<SandboxWorld>,
+    selected: Res<Selected>,
+    mut origin: ResMut<WorldOrigin>,
+) {
+    let anchor = selected
+        .0
+        .and_then(|e| world.index_of(e))
+        .map(|i| world.parent_index(i).unwrap_or(i));
+    let new = anchor.map_or(DVec3::ZERO, |i| world_f64(world.bodies[i].pos));
+    origin.set_if_neq(WorldOrigin(new));
+}
+
 fn place_bodies(
     clock: Res<SimClock>,
     mode: Res<SizeMode>,
+    origin: Res<WorldOrigin>,
     world: Res<SandboxWorld>,
     mut transforms: Query<(&BodyMarker, &mut Transform)>,
 ) {
@@ -610,7 +633,7 @@ fn place_bodies(
                 let parent = world.bodies[p];
                 let offset_km = ((body.pos - parent.pos) / 1000.0).to_array();
                 let parent_r = display_radius(world.radii_km[p], false, *mode);
-                to_world(parent.pos)
+                to_world(parent.pos, &origin)
                     + Vec3::from_array(moon_display_offset(
                         offset_km,
                         world.radii_km[p],
@@ -618,7 +641,7 @@ fn place_bodies(
                         *mode,
                     ))
             }
-            None => to_world(body.pos),
+            None => to_world(body.pos, &origin),
         };
         if marker.builtin {
             t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
@@ -626,16 +649,16 @@ fn place_bodies(
     }
 }
 
-fn update_trails(world: Res<SandboxWorld>, mut trails: Query<(&Transform, &mut Trail)>) {
-    let sun = world
-        .entities
-        .first()
-        .and_then(|&e| trails.get(e).ok())
-        .map(|(t, _)| t.translation)
-        .unwrap_or_default();
-    for (t, mut trail) in &mut trails {
-        let p = t.translation;
-        let min_step = ((p - sun).length() * TRAIL_SWEEP).max(0.05);
+fn update_trails(world: Res<SandboxWorld>, mut trails: Query<&mut Trail>) {
+    let Some(sun) = world.bodies.first().map(|b| world_f64(b.pos)) else {
+        return;
+    };
+    for (body, &e) in world.bodies.iter().zip(&world.entities) {
+        let Ok(mut trail) = trails.get_mut(e) else {
+            continue;
+        };
+        let p = world_f64(body.pos);
+        let min_step = ((p - sun).length() * TRAIL_SWEEP as f64).max(0.05);
         if trail
             .0
             .back()
@@ -649,13 +672,17 @@ fn update_trails(world: Res<SandboxWorld>, mut trails: Query<(&Transform, &mut T
     }
 }
 
-fn draw_trails(mut gizmos: Gizmos, trails: Query<(&Transform, &Trail, &LineColor)>) {
+fn draw_trails(
+    mut gizmos: Gizmos,
+    origin: Res<WorldOrigin>,
+    trails: Query<(&Transform, &Trail, &LineColor)>,
+) {
     for (t, trail, color) in &trails {
         let n = trail.0.len().max(1) as f32;
         let points = trail
             .0
             .iter()
-            .copied()
+            .map(|p| (*p - origin.0).as_vec3())
             .chain(std::iter::once(t.translation));
         let colors = (0..=trail.0.len()).map(|i| color.0.with_alpha(0.1 + 0.8 * i as f32 / n));
         gizmos.linestrip_gradient(points.zip(colors));
@@ -993,6 +1020,72 @@ mod tests {
         std::fs::remove_dir_all(dir).ok();
     }
 
+    #[test]
+    fn selected_moon_is_drawn_precisely_in_real_sizes() {
+        let mut app = App::new();
+        app.insert_resource(SimClock::now())
+            .insert_resource(SizeMode::True)
+            .init_resource::<SandboxWorld>()
+            .init_resource::<Selected>()
+            .init_resource::<crate::scale::WorldOrigin>()
+            .add_systems(Update, (update_origin, place_bodies).chain());
+        let marker = |name: &str, r: f64| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: r,
+            builtin: true,
+        };
+        let earth = app
+            .world_mut()
+            .spawn((marker("Earth", 6378.0), Transform::default()))
+            .id();
+        let moon = app
+            .world_mut()
+            .spawn((marker("Moon", 1737.4), Transform::default()))
+            .id();
+        let earth_pos = DVec3::new(1.2345678e11, 3.0e6, -9.87654321e10);
+        let offset = DVec3::new(3.1e8, 2.0e7, -2.2e8);
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            w.push(
+                "Earth".into(),
+                Body {
+                    pos: earth_pos,
+                    vel: DVec3::ZERO,
+                    mass: 6e24,
+                },
+                earth,
+                None,
+                6378.0,
+            );
+            w.push(
+                "Moon".into(),
+                Body {
+                    pos: earth_pos + offset,
+                    vel: DVec3::ZERO,
+                    mass: 7e22,
+                },
+                moon,
+                Some(earth),
+                1737.4,
+            );
+        }
+        app.world_mut().resource_mut::<Selected>().0 = Some(moon);
+        app.update();
+        let pos = |e| app.world().get::<Transform>(e).unwrap().translation;
+        let want = (offset / AU_M * AU_TO_WORLD).as_vec3();
+        let got = pos(moon) - pos(earth);
+        assert!(
+            pos(earth).length() < 1e-3,
+            "Earth drawn at the origin, at {}",
+            pos(earth)
+        );
+        assert!(
+            (got - want).length() / want.length() < 1e-5,
+            "offset {got} vs {want}"
+        );
+    }
+
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {
         use crate::physics::nbody::G;
         let (m, ra, rp) = (1.989e30, AU_M, periapsis_au * AU_M);
@@ -1200,6 +1293,7 @@ mod tests {
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Selected>()
         .init_resource::<SizeMode>()
+        .init_resource::<WorldOrigin>()
         .add_plugins((AppStatePlugin, SandboxPlugin));
         let start = 10 + SANDBOX_MOONS.len();
         let go = |app: &mut App, s: AppState| {

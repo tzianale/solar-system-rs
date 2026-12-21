@@ -3,7 +3,7 @@
 use crate::app::AppState;
 use crate::scene::{BodyMarker, Selected};
 use bevy::prelude::*;
-use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin};
+use bevy_panorbit_camera::{PanOrbitCamera, PanOrbitCameraPlugin, PanOrbitCameraSystemSet};
 
 /// Marks the one camera that lives for the whole app (egui draws on it too).
 #[derive(Component)]
@@ -27,7 +27,10 @@ impl Plugin for CameraPlugin {
             )
             .add_systems(
                 PostUpdate,
-                follow_selected.before(TransformSystems::Propagate),
+                (shift_camera_with_origin, follow_selected)
+                    .chain()
+                    .before(PanOrbitCameraSystemSet)
+                    .before(TransformSystems::Propagate),
             );
     }
 }
@@ -46,7 +49,7 @@ fn spawn_main_camera(mut commands: Commands) {
             radius: Some(OVERVIEW_RADIUS),
             pitch: Some(0.45),
             yaw: Some(0.0),
-            zoom_lower_limit: 1.0e-4,
+            zoom_lower_limit: 2.0e-5,
             zoom_upper_limit: Some(20_000.0),
             zoom_sensitivity: 1.5,
             ..default()
@@ -62,6 +65,21 @@ fn reset_view(
     cam.target_focus = Vec3::ZERO;
     cam.target_radius = OVERVIEW_RADIUS;
     cam.target_pitch = 0.45;
+}
+
+/// When the drawn origin moves, move the camera's focus with it, so the view stays put.
+fn shift_camera_with_origin(
+    origin: Res<crate::scale::WorldOrigin>,
+    mut last: Local<bevy::math::DVec3>,
+    mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
+) {
+    let delta = (origin.0 - *last).as_vec3();
+    *last = origin.0;
+    if delta != Vec3::ZERO {
+        cam.focus -= delta;
+        cam.target_focus -= delta;
+        cam.force_update = true;
+    }
 }
 
 /// Whether the gliding camera is close enough to lock onto the body: within its frame, or
@@ -180,6 +198,36 @@ fn apply_start_focus(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn camera_moves_with_the_origin() {
+        use crate::scale::WorldOrigin;
+        use bevy::math::DVec3;
+        let mut app = App::new();
+        app.init_resource::<WorldOrigin>()
+            .add_systems(Update, shift_camera_with_origin);
+        let cam = app
+            .world_mut()
+            .spawn((
+                MainCamera,
+                PanOrbitCamera {
+                    focus: Vec3::new(10.0, 0.0, 5.0),
+                    target_focus: Vec3::new(12.0, 0.0, 5.0),
+                    ..default()
+                },
+            ))
+            .id();
+        app.update();
+        app.world_mut().resource_mut::<WorldOrigin>().0 = DVec3::new(100.0, 0.0, -50.0);
+        app.update();
+        let c = app.world().get::<PanOrbitCamera>(cam).unwrap();
+        assert_eq!(
+            c.focus,
+            Vec3::new(-90.0, 0.0, 55.0),
+            "same spot, new coordinates"
+        );
+        assert_eq!(c.target_focus, Vec3::new(-88.0, 0.0, 55.0));
+    }
 
     #[test]
     fn locks_on_a_small_moving_body_while_zooming_in() {

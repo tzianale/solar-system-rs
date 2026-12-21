@@ -20,6 +20,11 @@ pub const SUN_RENDER_RADIUS: f32 = 8.0;
 /// Kilometres per astronomical unit.
 pub const AU_KM: f64 = 149_597_870.7;
 
+/// The point (world units, f64) that is drawn at the origin: the selected body, or its
+/// planet for a moon. Keeping what you look at near zero keeps f32 positions precise.
+#[derive(bevy::prelude::Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct WorldOrigin(pub glam::DVec3);
+
 /// How body sizes (and moon distances) are drawn. Planet distances are always true.
 #[derive(bevy::prelude::Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SizeMode {
