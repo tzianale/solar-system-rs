@@ -49,6 +49,84 @@ pub struct Ship {
     pub throttle: f64,
     /// Index of the body it hit, once crashed.
     pub crashed_into: Option<usize>,
+    /// Attitude the autopilot holds, relative to the body it orbits.
+    pub hold: Hold,
+}
+
+/// Directions the ship can hold, relative to its orbit about the local body.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hold {
+    #[default]
+    Free,
+    Prograde,
+    Retrograde,
+    RadialOut,
+    RadialIn,
+    Normal,
+    AntiNormal,
+}
+
+impl Hold {
+    pub const ALL: [Hold; 7] = [
+        Hold::Free,
+        Hold::Prograde,
+        Hold::Retrograde,
+        Hold::RadialOut,
+        Hold::RadialIn,
+        Hold::Normal,
+        Hold::AntiNormal,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Hold::Free => "Free",
+            Hold::Prograde => "Prograde",
+            Hold::Retrograde => "Retrograde",
+            Hold::RadialOut => "Radial out",
+            Hold::RadialIn => "Radial in",
+            Hold::Normal => "Normal",
+            Hold::AntiNormal => "Anti-normal",
+        }
+    }
+}
+
+/// The direction a hold points, given the ship's position and velocity relative to the
+/// body it orbits. `None` for `Free` (or a degenerate orbit).
+pub fn hold_direction(hold: Hold, r_rel: DVec3, v_rel: DVec3) -> Option<DVec3> {
+    let dir = match hold {
+        Hold::Free => return None,
+        Hold::Prograde => v_rel,
+        Hold::Retrograde => -v_rel,
+        Hold::RadialOut => r_rel,
+        Hold::RadialIn => -r_rel,
+        Hold::Normal => r_rel.cross(v_rel),
+        Hold::AntiNormal => -r_rel.cross(v_rel),
+    };
+    dir.try_normalize()
+}
+
+/// Turn the nose towards `dir` by at most `max_angle` radians.
+pub fn turn_towards(ship: &mut Ship, dir: DVec3, max_angle: f64) {
+    let Some(dir) = dir.try_normalize() else {
+        return;
+    };
+    let forward = ship.forward();
+    let angle = forward.angle_between(dir);
+    if angle <= max_angle {
+        point_along(ship, dir);
+        return;
+    }
+    // Straight behind: any axis across the nose will do; use the ship's own "up".
+    let axis = forward
+        .cross(dir)
+        .try_normalize()
+        .unwrap_or(ship.orientation * DVec3::Y);
+    ship.orientation = (DQuat::from_axis_angle(axis, max_angle) * ship.orientation).normalize();
+}
+
+/// The heaviest body (the star everything else orbits).
+pub fn heaviest(bodies: &[Body]) -> Option<usize> {
+    (0..bodies.len()).max_by(|&a, &b| bodies[a].mass.total_cmp(&bodies[b].mass))
 }
 
 impl Ship {
@@ -156,6 +234,7 @@ pub fn launch(bodies: &[Body], i: usize, radius_km: f64, engine: Engine) -> Ship
         fuel_kg: engine.fuel_kg,
         throttle: 0.0,
         crashed_into: None,
+        hold: Hold::Free,
     };
     point_along(&mut ship, DVec3::new(0.0, 0.0, -1.0));
     ship
@@ -170,9 +249,7 @@ pub fn parking_altitude_km(radius_km: f64) -> f64 {
 /// moons' spheres are measured against their planet (`parents`), others against the
 /// heaviest body.
 pub fn dominant_body(pos: DVec3, bodies: &[Body], parents: &[Option<usize>]) -> usize {
-    let Some(heaviest) =
-        (0..bodies.len()).max_by(|&a, &b| bodies[a].mass.total_cmp(&bodies[b].mass))
-    else {
+    let Some(heaviest) = heaviest(bodies) else {
         return 0;
     };
     let mut best = (heaviest, f64::INFINITY);
@@ -393,6 +470,48 @@ mod tests {
             dominant_body(DVec3::new(0.5 * au, 0.0, 0.0), &bodies, &parents),
             0
         );
+    }
+
+    #[test]
+    fn holds_point_along_the_orbit() {
+        let r = DVec3::new(7.0e6, 0.0, 0.0);
+        let v = DVec3::new(0.0, 0.0, -7.5e3);
+        let dir = |h| hold_direction(h, r, v).unwrap();
+        assert!(dir(Hold::Prograde).angle_between(v) < 1e-12);
+        assert!(dir(Hold::Retrograde).angle_between(-v) < 1e-12);
+        assert!(dir(Hold::RadialOut).angle_between(r) < 1e-12);
+        assert!(dir(Hold::RadialIn).angle_between(-r) < 1e-12);
+        assert!(dir(Hold::Normal).angle_between(r.cross(v)) < 1e-12);
+        assert!(dir(Hold::AntiNormal).angle_between(-r.cross(v)) < 1e-12);
+        assert!((dir(Hold::Normal).length() - 1.0).abs() < 1e-12);
+        assert_eq!(hold_direction(Hold::Free, r, v), None);
+    }
+
+    #[test]
+    fn turning_is_rate_limited() {
+        let mut ship = launch(&earth(), 0, EARTH_R_KM, ENGINES[0]);
+        let target = -ship.forward();
+        turn_towards(&mut ship, target, 0.1);
+        let left = ship.forward().angle_between(target);
+        assert!((left - (std::f64::consts::PI - 0.1)).abs() < 1e-9, "{left}");
+        let near = ship.forward();
+        turn_towards(&mut ship, near, 0.1);
+        assert!(
+            ship.forward().angle_between(near) < 1e-12,
+            "reaches a close target"
+        );
+    }
+
+    #[test]
+    fn heaviest_is_the_star() {
+        let mut bodies = earth();
+        bodies.push(Body {
+            pos: DVec3::X,
+            vel: DVec3::ZERO,
+            mass: 2e30,
+        });
+        assert_eq!(heaviest(&bodies), Some(1));
+        assert_eq!(heaviest(&[]), None);
     }
 
     #[test]
