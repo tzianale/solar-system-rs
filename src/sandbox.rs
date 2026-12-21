@@ -580,8 +580,15 @@ fn resolve_collisions(
     mut world: ResMut<SandboxWorld>,
     mut selected: ResMut<Selected>,
     mut markers: Query<&mut BodyMarker>,
+    lights: Query<(Entity, &ChildOf), With<PointLight>>,
 ) {
     for (kept, gone) in world.merge_collisions() {
+        // A swallowed star's light carries on from the body that swallowed it.
+        for (light, parent) in &lights {
+            if parent.parent() == gone {
+                commands.entity(kept).add_child(light);
+            }
+        }
         commands.entity(gone).despawn();
         if selected.0 == Some(gone) {
             selected.0 = Some(kept);
@@ -1181,6 +1188,65 @@ mod tests {
         app.world_mut().run_system_once(sync_free_moons).unwrap();
         assert!(app.world().get::<Trail>(moon).is_some());
         assert!(app.world().get::<crate::scene::ParentBody>(moon).is_none());
+    }
+
+    #[test]
+    fn swallowing_the_sun_keeps_its_light() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<SandboxWorld>()
+            .init_resource::<Selected>();
+        let marker = |name: &str, r: f64| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: r,
+            builtin: name == "Sun",
+        };
+        let sun = app
+            .world_mut()
+            .spawn((marker("Sun", 696_000.0), Transform::default()))
+            .id();
+        let light = app
+            .world_mut()
+            .spawn((PointLight::default(), ChildOf(sun)))
+            .id();
+        let giant = app
+            .world_mut()
+            .spawn((marker("Giant", 900_000.0), Transform::default()))
+            .id();
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            w.push(
+                "Sun".into(),
+                Body {
+                    pos: DVec3::ZERO,
+                    vel: DVec3::ZERO,
+                    mass: 2e30,
+                },
+                sun,
+                None,
+                696_000.0,
+            );
+            w.push(
+                "Giant".into(),
+                Body {
+                    pos: DVec3::new(1e9, 0.0, 0.0),
+                    vel: DVec3::ZERO,
+                    mass: 1e33,
+                },
+                giant,
+                None,
+                900_000.0,
+            );
+        }
+        app.world_mut().run_system_once(resolve_collisions).unwrap();
+        assert!(app.world().get_entity(sun).is_err(), "the Sun was absorbed");
+        assert!(app.world().get_entity(light).is_ok(), "its light survives");
+        assert_eq!(
+            app.world().get::<ChildOf>(light).map(|c| c.parent()),
+            Some(giant),
+            "and shines from the survivor"
+        );
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {

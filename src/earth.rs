@@ -91,10 +91,12 @@ const CLOUD_DRIFT: f64 = 0.05;
 
 /// Keep every Earth material pointed at the Sun.
 pub fn track_sun(
-    bodies: Query<(&BodyMarker, &Transform)>,
+    lights: Query<&ChildOf, With<PointLight>>,
+    holders: Query<&Transform>,
     mut materials: ResMut<Assets<EarthMaterial>>,
 ) {
-    let Some((_, sun)) = bodies.iter().find(|(b, _)| b.builtin && b.name == "Sun") else {
+    // The star is whatever carries the point light (the Sun, or whatever swallowed it).
+    let Some(sun) = lights.iter().find_map(|c| holders.get(c.parent()).ok()) else {
         return;
     };
     let target = sun.translation.extend(1.0);
@@ -163,6 +165,27 @@ mod tests {
         assert!(
             children.iter().any(|c| w.get::<Clouds>(c).is_some()),
             "Earth has a cloud layer"
+        );
+    }
+
+    #[test]
+    fn night_lights_follow_whatever_holds_the_light() {
+        let mut app = app();
+        let star = app
+            .world_mut()
+            .spawn(Transform::from_xyz(-7.0, 1.0, 2.0))
+            .id();
+        app.world_mut()
+            .spawn((PointLight::default(), ChildOf(star)));
+        app.world_mut()
+            .run_system_once(|mut s: BodySpawner| s.spawn("Earth", 6378.0, Color::WHITE))
+            .unwrap();
+        app.world_mut().run_system_once(track_sun).unwrap();
+        let mats = app.world().resource::<Assets<EarthMaterial>>();
+        let (_, m) = mats.iter().next().unwrap();
+        assert_eq!(
+            m.extension.params.sun_position.truncate(),
+            Vec3::new(-7.0, 1.0, 2.0)
         );
     }
 
