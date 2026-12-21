@@ -1,7 +1,6 @@
 //! Earth's extras: city lights on the night side (a small shader on top of the standard
 //! material) and a separate, slowly turning cloud layer.
 
-use crate::scene::BodyMarker;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};

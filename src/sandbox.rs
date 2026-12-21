@@ -42,6 +42,9 @@ pub const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
 /// eight times Callisto's orbit).
 const MOON_ESCAPE_M: f64 = 0.1 * crate::physics::nbody::AU_M;
 
+/// Most bodies the Sandbox holds (each costs O(n) work per physics step for every other).
+pub const MAX_BODIES: usize = 64;
+
 /// Largest radius a body may have (shared with the save-file check).
 pub const MAX_RADIUS_KM: f64 = 1e9;
 
@@ -216,8 +219,15 @@ fn handle_add_body(
     mut requests: MessageReader<AddBody>,
     mut spawner: BodySpawner,
     mut world: ResMut<SandboxWorld>,
+    mut state: ResMut<FormState>,
 ) {
     for req in requests.read() {
+        if world.bodies.len() >= MAX_BODIES {
+            state.error = Some(format!(
+                "The sandbox is full ({MAX_BODIES} bodies): remove one first"
+            ));
+            continue;
+        }
         let radius = req.diameter_km / 2.0;
         let e = spawn_sandbox_body(
             &mut spawner,
@@ -953,6 +963,7 @@ mod tests {
             .init_asset::<StandardMaterial>()
             .init_asset::<Image>()
             .init_resource::<SandboxWorld>()
+            .init_resource::<FormState>()
             .add_message::<AddBody>()
             .add_systems(Update, handle_add_body);
         let (name, body, diameter_km) = validate_new_body(&earth_like()).unwrap();
@@ -1247,6 +1258,49 @@ mod tests {
             Some(giant),
             "and shines from the survivor"
         );
+    }
+
+    #[test]
+    fn full_sandbox_refuses_new_bodies() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<SandboxWorld>()
+            .init_resource::<FormState>()
+            .add_message::<AddBody>()
+            .add_systems(Update, handle_add_body);
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            let b = Body {
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                mass: 1.0,
+            };
+            for i in 0..MAX_BODIES as u32 {
+                w.push(format!("B{i}"), b, ent(1000 + i), None, 1.0);
+            }
+        }
+        let (name, body, diameter_km) = validate_new_body(&earth_like()).unwrap();
+        app.world_mut().write_message(AddBody {
+            name,
+            body,
+            diameter_km,
+            color: Color::WHITE,
+        });
+        app.update();
+        assert_eq!(
+            app.world().resource::<SandboxWorld>().bodies.len(),
+            MAX_BODIES
+        );
+        let err = app
+            .world()
+            .resource::<FormState>()
+            .error
+            .clone()
+            .unwrap_or_default();
+        assert!(err.contains("full"), "{err}");
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 /// Format version written into every save.
 pub const SAVE_VERSION: u32 = 1;
 /// Most bodies a save may hold.
-pub const MAX_SAVED_BODIES: usize = 500;
+pub const MAX_SAVED_BODIES: usize = crate::sandbox::MAX_BODIES;
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct SavedBody {
