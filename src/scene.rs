@@ -104,6 +104,8 @@ pub struct BodySpawner<'w, 's> {
     pub assets: Res<'w, AssetServer>,
     /// Present in the app (absent in some tests); gives Earth its night lights and clouds.
     pub earth_materials: Option<ResMut<'w, Assets<crate::earth::EarthMaterial>>>,
+    /// Present in the app (absent in some tests); gives bodies with air their glow.
+    pub atmospheres: Option<ResMut<'w, Assets<crate::atmosphere::AtmosphereMaterial>>>,
 }
 
 impl BodySpawner<'_, '_> {
@@ -119,6 +121,15 @@ impl BodySpawner<'_, '_> {
             radius_km,
             color,
         );
+        if let Some(atmospheres) = self.atmospheres.as_deref_mut() {
+            crate::atmosphere::add_atmosphere(
+                &mut self.commands,
+                e,
+                name,
+                atmospheres,
+                &mut self.meshes,
+            );
+        }
         if name == "Earth"
             && let Some(earth_materials) = self.earth_materials.as_deref_mut()
         {

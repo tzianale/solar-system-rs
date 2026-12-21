@@ -94,11 +94,10 @@ pub fn track_sun(
     holders: Query<&Transform>,
     mut materials: ResMut<Assets<EarthMaterial>>,
 ) {
-    // The star is whatever carries the point light (the Sun, or whatever swallowed it).
-    let Some(sun) = lights.iter().find_map(|c| holders.get(c.parent()).ok()) else {
+    let Some(sun) = crate::atmosphere::star_position(&lights, &holders) else {
         return;
     };
-    let target = sun.translation.extend(1.0);
+    let target = sun.extend(1.0);
     let ids: Vec<_> = materials.iter().map(|(id, _)| id).collect();
     for id in ids {
         if let Some(mut m) = materials.get_mut(id)
