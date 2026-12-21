@@ -8,4 +8,5 @@ mkdir -p target/e2e
 cargo run --release -- --drive e2e/walkthrough.txt     # menu, Sun click, go-to date, speed slider,
                                                       # bad date, Esc, sandbox bad/good "Add body"
 cargo run --release -- --drive e2e/click_planets.txt   # click the Sun, then Earth -> info panels
+cargo run --release -- --drive e2e/minors.txt          # far-date warning; user body named "Sun"
 ```

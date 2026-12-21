@@ -119,17 +119,17 @@ fn select_by_key(
     keys: Res<ButtonInput<KeyCode>>,
     bodies: Query<(Entity, &BodyMarker)>,
     mut selected: ResMut<Selected>,
-    mut egui: bevy_egui::EguiContexts,
+    typing: Res<crate::app::TextInputFocused>,
 ) {
-    if egui
-        .ctx_mut()
-        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
-    {
+    if typing.0 {
         return;
     }
     for (key, name) in KEY_BODIES {
         if keys.just_pressed(key) {
-            selected.0 = bodies.iter().find(|(_, b)| b.name == name).map(|(e, _)| e);
+            selected.0 = bodies
+                .iter()
+                .find(|(_, b)| b.builtin && b.name == name)
+                .map(|(e, _)| e);
         }
     }
     if keys.just_pressed(KeyCode::Backspace) {
@@ -155,5 +155,40 @@ fn apply_start_focus(
         info!("start focus: {}", focus.0);
         selected.0 = Some(e);
         commands.remove_resource::<StartFocus>();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::TextInputFocused;
+
+    #[test]
+    fn number_key_picks_the_real_planet_not_a_namesake() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Selected>()
+            .init_resource::<TextInputFocused>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, select_by_key);
+        let fake = BodyMarker {
+            name: "Earth".into(),
+            radius: 1.0,
+            builtin: false,
+        };
+        app.world_mut().spawn(fake);
+        let real = app
+            .world_mut()
+            .spawn(BodyMarker {
+                name: "Earth".into(),
+                radius: 2.0,
+                builtin: true,
+            })
+            .id();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Digit3);
+        app.update();
+        assert_eq!(app.world().resource::<Selected>().0, Some(real));
     }
 }

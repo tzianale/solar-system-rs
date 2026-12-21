@@ -127,7 +127,14 @@ fn handle_add_body(
 ) {
     for req in requests.read() {
         let radius = render_radius(req.diameter_km / 2.0);
-        let e = spawn_sandbox_body(&mut spawner, &req.name, radius, req.color, req.body.pos);
+        let e = spawn_sandbox_body(
+            &mut spawner,
+            &req.name,
+            radius,
+            req.color,
+            req.body.pos,
+            false,
+        );
         world.names.push(req.name.clone());
         world.bodies.push(req.body);
         world.entities.push(e);
@@ -146,7 +153,7 @@ impl Plugin for SandboxPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SandboxWorld>()
             .init_resource::<FormState>()
-            .add_systems(OnEnter(AppState::Sandbox), setup)
+            .add_systems(OnEnter(AppState::Sandbox), (setup, reset_form))
             .add_systems(
                 OnExit(AppState::Sandbox),
                 |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default(),
@@ -181,8 +188,13 @@ fn spawn_sandbox_body(
     radius: f32,
     color: Color,
     pos: DVec3,
+    builtin: bool,
 ) -> Entity {
-    let e = spawner.spawn(name, radius, color);
+    let e = if builtin {
+        spawner.spawn(name, radius, color)
+    } else {
+        spawner.spawn_custom(name, radius, color)
+    };
     spawner.commands.entity(e).insert((
         Transform::from_translation(to_world(pos)),
         Trail::default(),
@@ -201,35 +213,73 @@ fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
         } else {
             render_radius(radius_km(&name).unwrap_or(3000.0))
         };
-        let e = spawn_sandbox_body(&mut spawner, &name, radius, default_color(&name), body.pos);
+        let e = spawn_sandbox_body(
+            &mut spawner,
+            &name,
+            radius,
+            default_color(&name),
+            body.pos,
+            true,
+        );
         world.names.push(name);
         world.bodies.push(body);
         world.entities.push(e);
     }
 }
 
-/// Largest physics step, in seconds.
-pub const MAX_DT: f64 = 3600.0;
-/// Most physics steps per frame; beyond this the step grows instead.
-pub const MAX_SUBSTEPS: u32 = 2000;
-
-/// Split `sim_secs` of simulated time into equal physics steps of at most
-/// `MAX_DT` seconds, capped at `MAX_SUBSTEPS`. Returns (steps, dt).
-pub fn substeps(sim_secs: f64) -> (u32, f64) {
-    if sim_secs <= 0.0 {
-        return (0, 0.0);
+/// Advance the bodies by up to `sim_secs`, shrinking the step near close encounters.
+/// Returns how much time was actually simulated (less only if the step budget ran out).
+pub fn advance_bodies(bodies: &mut [Body], sim_secs: f64) -> f64 {
+    let mut done = 0.0;
+    let mut steps = 0;
+    while done < sim_secs && steps < MAX_STEPS_PER_FRAME {
+        let dt = (sim_secs - done).min(max_stable_dt(bodies));
+        step(bodies, dt);
+        done += dt;
+        steps += 1;
     }
-    let n = ((sim_secs / MAX_DT).ceil() as u32).clamp(1, MAX_SUBSTEPS);
-    (n, sim_secs / n as f64)
+    done
+}
+
+/// Largest physics step, in seconds.
+const MAX_DT: f64 = 3600.0;
+/// Fraction of the shortest encounter timescale used as the step.
+const STEP_ETA: f64 = 0.01;
+/// Step budget per frame; past it the simulation lags the clock instead of freezing the app.
+const MAX_STEPS_PER_FRAME: u32 = 20_000;
+
+/// `MAX_DT`, or less when two bodies are close: a fraction of the shortest pairwise
+/// free-fall time sqrt(r³ / G(m₁+m₂)) and crossing time r / |v₁ - v₂|.
+fn max_stable_dt(bodies: &[Body]) -> f64 {
+    use crate::physics::nbody::{G, SOFTENING_M};
+    let mut dt = MAX_DT;
+    for i in 0..bodies.len() {
+        for j in (i + 1)..bodies.len() {
+            let r = bodies[i].pos.distance(bodies[j].pos).max(SOFTENING_M);
+            let free_fall = (r * r * r / (G * (bodies[i].mass + bodies[j].mass))).sqrt();
+            let speed = (bodies[i].vel - bodies[j].vel).length();
+            let crossing = if speed > 0.0 {
+                r / speed
+            } else {
+                f64::INFINITY
+            };
+            dt = dt.min(STEP_ETA * free_fall.min(crossing));
+        }
+    }
+    dt.max(1.0)
+}
+
+fn reset_form(mut state: ResMut<FormState>) {
+    state.error = None;
 }
 
 fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<SandboxWorld>) {
     let before = clock.days_since_j2000;
     advance(&mut clock, time.delta_secs_f64());
-    let (n, dt) = substeps((clock.days_since_j2000 - before) * 86_400.0);
-    for _ in 0..n {
-        step(&mut world.bodies, dt);
-    }
+    let wanted = (clock.days_since_j2000 - before) * 86_400.0;
+    let done = advance_bodies(&mut world.bodies, wanted);
+    // If the step budget ran out, keep the shown date honest.
+    clock.days_since_j2000 -= (wanted - done) / 86_400.0;
 }
 
 fn place_bodies(
@@ -240,7 +290,9 @@ fn place_bodies(
     for (body, &entity) in world.bodies.iter().zip(&world.entities) {
         if let Ok((marker, mut t)) = transforms.get_mut(entity) {
             t.translation = to_world(body.pos);
-            t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
+            if marker.builtin {
+                t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
+            }
         }
     }
 }
@@ -453,20 +505,6 @@ mod tests {
     }
 
     #[test]
-    fn substeps_cover_the_frame_exactly() {
-        let (n, dt) = substeps(10_000.0);
-        assert_eq!(n, 3);
-        assert!((n as f64 * dt - 10_000.0).abs() < 1e-9);
-        assert_eq!(substeps(0.0).0, 0);
-        // 365 days/s at 60 fps is capped, so dt grows instead of the step count.
-        let (n, dt) = substeps(365.25 * 86_400.0 / 60.0);
-        assert!(n <= MAX_SUBSTEPS && dt <= 3600.0, "n={n} dt={dt}");
-        // A one-second frame stall at top speed.
-        let (n, _) = substeps(365.25 * 86_400.0);
-        assert_eq!(n, MAX_SUBSTEPS);
-    }
-
-    #[test]
     fn add_body_message_spawns_and_simulates() {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -489,6 +527,107 @@ mod tests {
         assert_eq!(world.bodies.len(), 1);
         let e = world.entities[0];
         assert_eq!(app.world().get::<BodyMarker>(e).unwrap().name, "Nova");
+    }
+
+    fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {
+        use crate::physics::nbody::G;
+        let (m, ra, rp) = (1.989e30, AU_M, periapsis_au * AU_M);
+        let va = (2.0 * G * m * rp / (ra * (ra + rp))).sqrt();
+        vec![
+            Body {
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                mass: m,
+            },
+            Body {
+                pos: DVec3::new(ra, 0.0, 0.0),
+                vel: DVec3::new(0.0, 0.0, -va),
+                mass: 1e20,
+            },
+        ]
+    }
+
+    #[test]
+    fn close_flyby_conserves_energy() {
+        use crate::physics::nbody::total_energy;
+        // Grazes the Sun at 0.005 AU (~600 km/s at periapsis) a few times in a year.
+        let mut b = sun_and_comet(0.005);
+        let e0 = total_energy(&b);
+        for _ in 0..365 {
+            advance_bodies(&mut b, 86_400.0);
+        }
+        let rel = ((total_energy(&b) - e0) / e0).abs();
+        assert!(rel < 1e-3, "relative energy drift {rel}");
+    }
+
+    #[test]
+    fn advance_covers_the_whole_frame() {
+        let mut b = sun_and_comet(0.9);
+        assert_eq!(advance_bodies(&mut b, 10_000.0), 10_000.0);
+        assert_eq!(advance_bodies(&mut b, 0.0), 0.0);
+    }
+
+    #[test]
+    fn entering_sandbox_clears_form_error() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.insert_resource(FormState {
+            error: Some("Mass must be a number".into()),
+            ..default()
+        });
+        app.world_mut().run_system_once(reset_form).unwrap();
+        assert!(app.world().resource::<FormState>().error.is_none());
+    }
+
+    #[test]
+    fn sandbox_cleanup_on_reenter() {
+        use crate::app::{AppState, AppStatePlugin};
+        use bevy::state::app::StatesPlugin;
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            StatesPlugin,
+            AssetPlugin::default(),
+            bevy::gizmos::GizmoPlugin,
+        ))
+        .init_asset::<Mesh>()
+        .init_asset::<StandardMaterial>()
+        .init_asset::<Image>()
+        .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
+        .init_resource::<ButtonInput<KeyCode>>()
+        .init_resource::<Selected>()
+        .add_plugins((AppStatePlugin, SandboxPlugin));
+        let go = |app: &mut App, s: AppState| {
+            app.world_mut().resource_mut::<NextState<AppState>>().set(s);
+            app.update();
+            app.update();
+        };
+        let count = |app: &mut App| {
+            app.world_mut()
+                .query::<&BodyMarker>()
+                .iter(app.world())
+                .count()
+        };
+        go(&mut app, AppState::Sandbox);
+        assert_eq!(count(&mut app), 10);
+        app.world_mut().write_message(AddBody {
+            name: "Extra".into(),
+            body: Body {
+                pos: DVec3::new(AU_M * 2.0, 0.0, 0.0),
+                vel: DVec3::ZERO,
+                mass: 1e24,
+            },
+            diameter_km: 1000.0,
+            color: Color::WHITE,
+        });
+        app.update();
+        assert_eq!(count(&mut app), 11);
+        go(&mut app, AppState::Menu);
+        assert_eq!(count(&mut app), 0, "bodies despawned on leaving");
+        assert!(app.world().resource::<SandboxWorld>().bodies.is_empty());
+        go(&mut app, AppState::Sandbox);
+        assert_eq!(count(&mut app), 10, "fresh solar system, added body gone");
+        assert_eq!(app.world().resource::<SandboxWorld>().bodies.len(), 10);
     }
 
     #[test]

@@ -26,6 +26,17 @@ impl PlanetInfoDb {
     }
 }
 
+impl PlanetInfoDb {
+    /// Facts for a body, only if it is one of the real ones.
+    pub fn for_body(&self, body: &BodyMarker) -> Option<&PlanetInfo> {
+        if body.builtin {
+            self.get(&body.name)
+        } else {
+            None
+        }
+    }
+}
+
 pub struct InfoPanelPlugin;
 
 impl Plugin for InfoPanelPlugin {
@@ -46,7 +57,7 @@ fn info_panel(
     let Some(marker) = selected.0.and_then(|e| bodies.get(e).ok()) else {
         return Ok(());
     };
-    let Some(info) = db.get(&marker.name) else {
+    let Some(info) = db.for_body(marker) else {
         return Ok(());
     };
     let ctx = contexts.ctx_mut()?;
@@ -103,6 +114,23 @@ fn help_hint(mut contexts: EguiContexts) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_body_named_like_a_planet_gets_no_planet_facts() {
+        let db = PlanetInfoDb::default();
+        let real = BodyMarker {
+            name: "Earth".into(),
+            radius: 2.0,
+            builtin: true,
+        };
+        let fake = BodyMarker {
+            name: "Earth".into(),
+            radius: 2.0,
+            builtin: false,
+        };
+        assert!(db.for_body(&real).is_some());
+        assert!(db.for_body(&fake).is_none());
+    }
 
     #[test]
     fn info_lookup_case_insensitive() {

@@ -1,0 +1,18 @@
+# Explorer: a date past 3000 AD shows the "approximate" warning
+2 click 800 430
+3 click 1040 870
+3.3 type 3500-06-01
+3.6 key Enter
+5 shot target/e2e/m1_far_date.png
+# Sandbox: a user body named "Sun" is a plain coloured sphere (no texture, no light)
+6 key Escape
+7 click 800 469
+9 click 228 62
+9.3 key Backspace 12
+9.6 type Sun
+10 click 50 225
+10.5 key Digit0
+# drag speed to max to exercise adaptive stepping
+11 click 842 870
+14 shot target/e2e/m2_custom_sun.png
+15 quit

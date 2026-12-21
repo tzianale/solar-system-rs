@@ -74,6 +74,21 @@ mod tests {
     }
 
     #[test]
+    fn parse_trims_padded_fields() {
+        let info = parse_info(
+            " Planet Name ; Mass \n Sun ; 1_kg \n",
+            "Planet Name;Type;Desc\n Sun ; Star ; Hot \n",
+        );
+        assert_eq!(info[0].name, "Sun");
+        assert_eq!(info[0].kind, "Star");
+        assert_eq!(info[0].description, "Hot");
+        assert_eq!(
+            info[0].properties,
+            vec![("Mass".to_string(), "1 kg".to_string())]
+        );
+    }
+
+    #[test]
     fn null_values_render_as_dash() {
         let info = parse_info("Planet Name;Periapsis\nSun;null\n", "");
         assert_eq!(info[0].properties[0].1, "—");

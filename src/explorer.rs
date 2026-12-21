@@ -34,6 +34,15 @@ pub fn advance(clock: &mut SimClock, dt_secs: f64) {
     }
 }
 
+/// Whether the date lies in the JPL elements' fitted range, 3000 BC to 3000 AD.
+pub fn in_valid_range(days_since_j2000: f64) -> bool {
+    (VALID_FROM_DAYS..=VALID_TO_DAYS).contains(&days_since_j2000)
+}
+
+/// 3000 BC and 3000 AD as days since J2000 (5000 and 1000 Julian years).
+const VALID_FROM_DAYS: f64 = -1_826_250.0;
+const VALID_TO_DAYS: f64 = 365_250.0;
+
 /// Parse a `YYYY-MM-DD` date (midnight UTC) into days since J2000.
 pub fn parse_date(text: &str) -> Option<f64> {
     let date = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
@@ -236,6 +245,13 @@ fn time_bar(
                 if input.invalid {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), "Use YYYY-MM-DD");
                 }
+                if !in_valid_range(clock.days_since_j2000) {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 190, 90),
+                        "⚠ Approximate: outside 3000 BC–3000 AD",
+                    )
+                    .on_hover_text("The JPL orbital elements are fitted for 3000 BC to 3000 AD.");
+                }
             });
         });
     Ok(())
@@ -244,6 +260,14 @@ fn time_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validity_range_of_jpl_elements() {
+        assert!(in_valid_range(0.0));
+        assert!(in_valid_range(365_000.0));
+        assert!(!in_valid_range(400_000.0));
+        assert!(!in_valid_range(-2_000_000.0));
+    }
 
     #[test]
     fn parse_date_valid_and_invalid() {

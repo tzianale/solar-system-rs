@@ -30,6 +30,8 @@ pub fn texture_path(name: &str) -> Option<String> {
 pub struct BodyMarker {
     pub name: String,
     pub radius: f32,
+    /// The real Sun or a real planet (not a user-made body).
+    pub builtin: bool,
 }
 
 /// The body the camera is following, if any.
@@ -97,6 +99,29 @@ impl BodySpawner<'_, '_> {
             color,
         )
     }
+
+    /// A user-made body: plain coloured sphere, no texture, light or rings, whatever its name.
+    pub fn spawn_custom(&mut self, name: &str, radius_world: f32, color: Color) -> Entity {
+        let material = StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.9,
+            reflectance: 0.1,
+            ..default()
+        };
+        self.commands
+            .spawn((
+                BodyMarker {
+                    name: name.to_string(),
+                    radius: radius_world,
+                    builtin: false,
+                },
+                LineColor(color),
+                Mesh3d(self.meshes.add(planet_mesh(radius_world))),
+                MeshMaterial3d(self.materials.add(material)),
+                Transform::default(),
+            ))
+            .id()
+    }
 }
 
 fn spawn_body(
@@ -134,6 +159,7 @@ fn spawn_body(
     };
     let mut entity = commands.spawn((
         BodyMarker {
+            builtin: true,
             name: name.to_string(),
             radius: radius_world,
         },
@@ -356,6 +382,7 @@ mod tests {
             .spawn(BodyMarker {
                 name: "Mars".into(),
                 radius: 1.0,
+                builtin: true,
             })
             .id();
         (app, body)
@@ -395,6 +422,60 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn spawn_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>();
+        app
+    }
+
+    fn has_light(app: &App, e: Entity) -> bool {
+        app.world().get::<Children>(e).is_some_and(|c| {
+            c.iter()
+                .any(|child| app.world().get::<PointLight>(child).is_some())
+        })
+    }
+
+    #[test]
+    fn custom_body_named_sun_gets_no_builtin_extras() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = spawn_app();
+        let (real, fake) = app
+            .world_mut()
+            .run_system_once(|mut s: BodySpawner| {
+                (
+                    s.spawn("Sun", 8.0, Color::WHITE),
+                    s.spawn_custom("Sun", 2.0, Color::WHITE),
+                )
+            })
+            .unwrap();
+        assert!(app.world().get::<BodyMarker>(real).unwrap().builtin);
+        assert!(has_light(&app, real));
+        let marker = app.world().get::<BodyMarker>(fake).unwrap();
+        assert!(!marker.builtin);
+        assert!(
+            !has_light(&app, fake),
+            "a user body called Sun must not light the scene"
+        );
+        let mat = app
+            .world()
+            .get::<MeshMaterial3d<StandardMaterial>>(fake)
+            .unwrap()
+            .0
+            .clone();
+        let mat = app
+            .world()
+            .resource::<Assets<StandardMaterial>>()
+            .get(&mat)
+            .unwrap();
+        assert!(
+            mat.base_color_texture.is_none(),
+            "no real-Sun texture on a user body"
+        );
     }
 
     #[test]

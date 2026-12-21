@@ -126,6 +126,26 @@ mod tests {
     }
 
     #[test]
+    fn eccentricity_valid_across_jpl_range() {
+        // The elements are fitted for 3000 BC .. 3000 AD; e must stay in [0, 1) there.
+        for (name, el) in planet_table() {
+            for d in [-1_826_250.0, -73_050.0, 0.0, 73_050.0, 365_250.0] {
+                let e = el.elements[1] + el.rates[1] * d / 36525.0;
+                assert!((0.0..1.0).contains(&e), "{name} at {d}: e={e}");
+                assert!(heliocentric_position(el, d).is_finite(), "{name} at {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn solve_kepler_handles_m_above_360() {
+        let (m, e) = (725.0_f64, 0.2);
+        let big_e = solve_kepler(m, e);
+        let back = big_e - e.to_degrees() * big_e.to_radians().sin();
+        assert!((back - 5.0).abs() < 1e-8, "E={big_e}, M back={back}");
+    }
+
+    #[test]
     fn days_since_j2000_epoch() {
         let t0 = Utc.with_ymd_and_hms(2000, 1, 1, 12, 0, 0).unwrap();
         let t1 = Utc.with_ymd_and_hms(2000, 1, 2, 12, 0, 0).unwrap();
