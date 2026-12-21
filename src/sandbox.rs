@@ -641,6 +641,11 @@ pub enum SaveLoad {
     Load,
 }
 
+/// Each body's flags and colour, for saving.
+type BodyLooks<'w, 's> = Query<'w, 's, (&'static BodyMarker, &'static LineColor)>;
+/// The star's light (child of whichever body carries it).
+type StarLights<'w, 's> = Query<'w, 's, &'static ChildOf, With<PointLight>>;
+
 fn handle_save_load(
     mut requests: MessageReader<SaveLoad>,
     mut spawner: BodySpawner,
@@ -648,10 +653,7 @@ fn handle_save_load(
     mut state: ResMut<FormState>,
     (mut clock, mut selected): (ResMut<SimClock>, ResMut<Selected>),
     path: Res<SavePath>,
-    (markers, lights): (
-        Query<(&BodyMarker, &LineColor)>,
-        Query<&ChildOf, With<PointLight>>,
-    ),
+    (markers, lights): (BodyLooks, StarLights),
 ) {
     for request in requests.read() {
         let Some(path) = &path.0 else {
