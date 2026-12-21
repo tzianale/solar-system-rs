@@ -256,6 +256,38 @@ pub fn facts_index(name: &str) -> Option<usize> {
     BODY_FACTS.iter().position(|f| f.0 == name)
 }
 
+/// Local direction (on the unit planet mesh) of the texture's centre, u = v = 0.5:
+/// the near side of a tidally locked moon.
+pub fn texture_center_dir() -> Vec3 {
+    use bevy::mesh::VertexAttributeValues as V;
+    static DIR: std::sync::OnceLock<Vec3> = std::sync::OnceLock::new();
+    *DIR.get_or_init(|| {
+        let mesh = planet_mesh(1.0);
+        let (Some(V::Float32x3(pos)), Some(V::Float32x2(uv))) = (
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION),
+            mesh.attribute(Mesh::ATTRIBUTE_UV_0),
+        ) else {
+            return Vec3::X;
+        };
+        let closest = uv
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                let d = |u: &[f32; 2]| (u[0] - 0.5).powi(2) + (u[1] - 0.5).powi(2);
+                d(a.1).total_cmp(&d(b.1))
+            })
+            .map_or(0, |(i, _)| i);
+        Vec3::from_array(pos[closest]).normalize()
+    })
+}
+
+/// Rotation of a tidally locked moon: tilted as usual, turned so its near side faces
+/// `to_parent` (world direction from the moon to its planet).
+pub fn tidal_rotation(name: &str, to_parent: Vec3) -> Quat {
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z).normalize_or(Vec3::X);
+    axial_tilt(name) * Quat::from_rotation_arc(flat(texture_center_dir()), flat(to_parent))
+}
+
 /// Rotation that tilts a body's spin axis (and equator) by its axial tilt.
 pub fn axial_tilt(name: &str) -> Quat {
     facts(name).map_or(Quat::IDENTITY, |f| Quat::from_rotation_z(f.3.to_radians()))
@@ -386,7 +418,8 @@ const BODY_FACTS: [(&str, f64, f64, f32); 18] = [
     ("Neptune", 24764.0, 16.11, 28.32),
     ("Pluto", 1188.0, 153.3, 122.53),
     // Moons spin once per orbit (tidally locked); tilt is relative to the reference plane.
-    ("Moon", 1737.4, 655.72, 6.68),
+    // The Moon's axis is 1.54° from the ecliptic pole (6.68° from its own orbit's).
+    ("Moon", 1737.4, 655.72, 1.54),
     ("Phobos", 11.27, 7.654, 0.0),
     ("Deimos", 6.2, 30.30, 0.0),
     ("Io", 1821.6, 42.46, 0.0),
@@ -620,6 +653,30 @@ mod tests {
         let io = crate::physics::moons::moon("Io").unwrap();
         let o = moon_world_offset(io, 0.0, 71_492.0, 4.44, SizeMode::Enlarged);
         assert!(o.length() > 4.44 + 0.3, "{}", o.length());
+    }
+
+    #[test]
+    fn moons_keep_their_near_side_towards_the_planet() {
+        let near = texture_center_dir();
+        for dir in [
+            Vec3::X,
+            Vec3::new(-0.3, 0.0, 1.0),
+            Vec3::new(0.5, 0.05, -0.7),
+        ] {
+            let q = tidal_rotation("Moon", dir);
+            let facing = (q * near).angle_between(dir).to_degrees();
+            assert!(
+                facing < 4.0,
+                "near side {facing}° off the planet direction {dir}"
+            );
+        }
+    }
+
+    #[test]
+    fn moon_axis_is_close_to_the_ecliptic_pole() {
+        let up = tidal_rotation("Moon", Vec3::X) * Vec3::Y;
+        let tilt = up.angle_between(Vec3::Y).to_degrees();
+        assert!((tilt - 1.54).abs() < 0.05, "tilt {tilt}");
     }
 
     #[test]

@@ -687,24 +687,24 @@ fn place_bodies(
         let Ok((marker, mut t)) = transforms.get_mut(entity) else {
             continue;
         };
-        t.translation = match world.parent_index(i) {
+        let moon_offset = world.parent_index(i).map(|p| {
             // Moons are drawn around their planet, pushed out in Enlarged mode.
-            Some(p) => {
-                let parent = world.bodies[p];
-                let offset_km = ((body.pos - parent.pos) / 1000.0).to_array();
-                let parent_r = display_radius(world.radii_km[p], false, *mode);
-                to_world(parent.pos, &origin)
-                    + Vec3::from_array(moon_display_offset(
-                        offset_km,
-                        world.radii_km[p],
-                        parent_r,
-                        *mode,
-                    ))
-            }
+            let parent = world.bodies[p];
+            let offset_km = ((body.pos - parent.pos) / 1000.0).to_array();
+            let parent_r = display_radius(world.radii_km[p], false, *mode);
+            let offset = moon_display_offset(offset_km, world.radii_km[p], parent_r, *mode);
+            (parent.pos, Vec3::from_array(offset))
+        });
+        t.translation = match moon_offset {
+            Some((parent_pos, offset)) => to_world(parent_pos, &origin) + offset,
             None => to_world(body.pos, &origin),
         };
         if marker.builtin {
-            t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
+            t.rotation = match moon_offset {
+                // Tidally locked: the near side always faces the planet.
+                Some((_, offset)) => crate::scene::tidal_rotation(&marker.name, -offset),
+                None => body_rotation(&marker.name, clock.days_since_j2000),
+            };
         }
     }
 }

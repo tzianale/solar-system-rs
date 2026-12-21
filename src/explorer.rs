@@ -197,9 +197,10 @@ fn place_moons(
             continue;
         };
         let parent_r = display_radius(parent.radius_km, false, *mode);
-        t.translation = parent_t.translation
-            + moon_world_offset(moon.elements, d, parent.radius_km, parent_r, *mode);
-        t.rotation = body_rotation(&marker.name, d);
+        let offset = moon_world_offset(moon.elements, d, parent.radius_km, parent_r, *mode);
+        t.translation = parent_t.translation + offset;
+        // Tidally locked: the near side always faces the planet.
+        t.rotation = crate::scene::tidal_rotation(&marker.name, -offset);
     }
 }
 
