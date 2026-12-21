@@ -456,6 +456,33 @@ pub fn solar_system_with_moons(days_since_j2000: f64) -> Vec<InitialBody> {
             parent: Some(m.parent.to_string()),
         });
     }
+    // The elements give each planet+moons barycentre: shift every family so its
+    // centre of mass (position and velocity) sits exactly there.
+    let planets: Vec<String> = out
+        .iter()
+        .filter_map(|b| b.parent.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for planet in planets {
+        let Some(pi) = out.iter().position(|b| b.name == planet) else {
+            continue;
+        };
+        let kepler = out[pi].body;
+        let family: Vec<usize> = (0..out.len())
+            .filter(|&i| i == pi || out[i].parent.as_deref() == Some(planet.as_str()))
+            .collect();
+        let m: f64 = family.iter().map(|&i| out[i].body.mass).sum();
+        let (mut dp, mut dv) = (DVec3::ZERO, DVec3::ZERO);
+        for &i in &family {
+            dp += (out[i].body.pos - kepler.pos) * out[i].body.mass / m;
+            dv += (out[i].body.vel - kepler.vel) * out[i].body.mass / m;
+        }
+        for &i in &family {
+            out[i].body.pos -= dp;
+            out[i].body.vel -= dv;
+        }
+    }
     // Re-balance the Sun so the whole system, moons included, has zero momentum.
     let momentum: DVec3 = out[1..].iter().map(|b| b.body.vel * b.body.mass).sum();
     out[0].body.vel = -momentum / out[0].body.mass;
@@ -1188,6 +1215,35 @@ mod tests {
         assert!((350_000.0..420_000.0).contains(&em), "Earth–Moon {em} km");
         let ji = bodies[jup].pos.distance(bodies[io].pos) / 1000.0;
         assert!((410_000.0..435_000.0).contains(&ji), "Jupiter–Io {ji} km");
+    }
+
+    #[test]
+    fn planet_and_moons_share_the_planets_orbit() {
+        // The orbital elements describe the planet+moons barycentre, so that is what must
+        // follow them; Earth itself is offset by the Moon's pull.
+        let plain = solar_system_initial(0.0);
+        let with = solar_system_with_moons(0.0);
+        for planet in ["Earth", "Jupiter"] {
+            let kepler = plain.iter().find(|(n, _)| n == planet).unwrap().1;
+            let family: Vec<&Body> = with
+                .iter()
+                .filter(|b| b.name == planet || b.parent.as_deref() == Some(planet))
+                .map(|b| &b.body)
+                .collect();
+            let m: f64 = family.iter().map(|b| b.mass).sum();
+            let pos = family.iter().map(|b| b.pos * b.mass).sum::<DVec3>() / m;
+            let vel = family.iter().map(|b| b.vel * b.mass).sum::<DVec3>() / m;
+            assert!(
+                pos.distance(kepler.pos) < 1.0,
+                "{planet}: barycentre off by {} m",
+                pos.distance(kepler.pos)
+            );
+            assert!(
+                vel.distance(kepler.vel) < 1e-3,
+                "{planet}: barycentre velocity off by {} m/s",
+                vel.distance(kepler.vel)
+            );
+        }
     }
 
     #[test]
