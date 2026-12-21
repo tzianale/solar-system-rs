@@ -45,6 +45,11 @@ fn spawn_main_camera(mut commands: Commands) {
             ..default()
         }),
         Transform::from_xyz(0.0, 400.0, 800.0).looking_at(Vec3::ZERO, Vec3::Y),
+        // HDR + bloom: the Sun glows.
+        bevy::post_process::bloom::Bloom {
+            intensity: 0.25,
+            ..bevy::post_process::bloom::Bloom::NATURAL
+        },
         PanOrbitCamera {
             radius: Some(OVERVIEW_RADIUS),
             pitch: Some(0.45),
@@ -198,6 +203,17 @@ fn apply_start_focus(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn camera_has_bloom() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.world_mut().run_system_once(spawn_main_camera).unwrap();
+        let mut q = app
+            .world_mut()
+            .query_filtered::<Entity, (With<MainCamera>, With<bevy::post_process::bloom::Bloom>)>();
+        assert_eq!(q.iter(app.world()).count(), 1);
+    }
 
     #[test]
     fn camera_moves_with_the_origin() {

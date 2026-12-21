@@ -173,10 +173,9 @@ fn spawn_body(
     let is_sun = name == "Sun";
     let material = if is_sun {
         StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: texture.clone(),
-            emissive: LinearRgba::rgb(4.0, 3.2, 2.0),
-            emissive_texture: texture,
+            // Unlit shows base colour × texture; above 1.0 so the camera's bloom makes it glow.
+            base_color: Color::LinearRgba(LinearRgba::rgb(2.6, 2.1, 1.5)),
+            base_color_texture: texture,
             unlit: true,
             ..default()
         }
@@ -581,6 +580,28 @@ mod tests {
         app.world_mut().run_system_once(apply_size_mode).unwrap();
         let s = app.world().get::<Transform>(earth).unwrap().scale.x;
         assert!((s - 0.004_263_4).abs() < 1e-6, "scale {s}");
+    }
+
+    #[test]
+    fn sun_is_bright_enough_to_bloom() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = spawn_app();
+        let sun = app
+            .world_mut()
+            .run_system_once(|mut s: BodySpawner| s.spawn("Sun", 696_000.0, Color::WHITE))
+            .unwrap();
+        let handle = app
+            .world()
+            .get::<MeshMaterial3d<StandardMaterial>>(sun)
+            .unwrap()
+            .0
+            .clone();
+        let mats = app.world().resource::<Assets<StandardMaterial>>();
+        let c = mats.get(&handle).unwrap().base_color.to_linear();
+        assert!(
+            c.red > 1.0 && c.green > 1.0,
+            "HDR colour so bloom picks it up: {c:?}"
+        );
     }
 
     #[test]
