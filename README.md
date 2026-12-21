@@ -4,13 +4,25 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
 
 - **Explorer:** the Sun, the nine planets and eight major moons (the Moon, Phobos, Deimos, Io,
   Europa, Ganymede, Callisto, Titan) at their real positions for any date, with orbit lines, a time
-  bar (forward/reverse, pause, 1 day/s to 1 year/s, "Today", go to a date) and an info panel.
+  bar (forward/reverse, pause, real time up to 1 year/s, "Today", go to a date and time) and an
+  info panel.
 - **Sandbox:** real Newtonian gravity (SI units, velocity-Verlet) starting from today's solar
   system, including the Moon, the Galilean moons and Titan as real N-body bodies. Add bodies with
   any mass, size, colour, position and velocity, remove them, watch their trails, run time
   backwards, and save/load the whole sandbox. Bodies that touch merge (mass and momentum
   conserved; a swallowed Sun's light passes to whatever swallowed it). Up to 64 bodies, so saves
   from older builds with more than 64 bodies no longer load.
+- **Spaceship (Sandbox):** fly it yourself from the cockpit. It moves under the real gravity of
+  every body (it pulls on nothing itself), and its engine obeys the rocket equation: burning fuel
+  makes it lighter, so it pushes harder as the tank empties. **Launch** puts it in a low orbit
+  around the selected planet or moon (Earth if none), in the cockpit, with the clock at real time.
+  Two engines: a realistic *chemical rocket* (about 7 km/s of Δv: plan burns, then speed up time)
+  and a science-fiction *fusion torch* that can push for days. The cockpit shows your nose (centre),
+  where you are going (⊕) and coming from (×) relative to the nearest body, and its direction (◇);
+  the panel gives fuel, Δv left, altitude, speed and the orbit's low and high points, and can hold
+  the nose prograde, retrograde, radial or normal. Press `C` for the outside view, which draws the
+  path you will coast along (red dot: where it hits something). Touching a body destroys the ship.
+  Real sizes (`R`) give the true view from orbit. The ship isn't saved with the sandbox.
 - **Earth** shows city lights on its night side and a drifting cloud layer. Earth, Venus, Mars
   and Titan glow with a thin atmosphere at their sunlit limb, and the Sun glows (bloom).
 - **Shadows:** moons cast eclipse shadows and Saturn's rings take the planet's shadow (Enlarged
@@ -54,6 +66,17 @@ This build turns off Bevy's audio and gamepad features, so it needs no ALSA or u
 | `L` | Name labels on / off |
 | `B` | Bodies list |
 | Esc | Back to the menu |
+
+Flying the ship (Sandbox, after **Launch**):
+
+| Input | Action |
+|---|---|
+| `W` / `S` | Pitch nose down / up |
+| `A` / `D` | Yaw left / right |
+| `Q` / `E` | Roll left / right |
+| `Shift` / `Ctrl` | Throttle up / down |
+| `Z` / `X` | Full throttle / cut engine |
+| `C` | Cockpit / outside view |
 
 ## Scale
 
