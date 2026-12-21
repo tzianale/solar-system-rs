@@ -14,4 +14,5 @@ pub mod sandbox;
 pub mod save;
 pub mod scale;
 pub mod scene;
+pub mod ship;
 pub mod ui;
