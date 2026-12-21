@@ -49,10 +49,16 @@ pub fn in_valid_range(days_since_j2000: f64) -> bool {
 const VALID_FROM_DAYS: f64 = -1_826_250.0;
 const VALID_TO_DAYS: f64 = 365_250.0;
 
-/// Parse a `YYYY-MM-DD` date (midnight UTC) into days since J2000.
+/// Parse `YYYY-MM-DD` (midnight UTC) or `YYYY-MM-DD HH:MM` (UTC) into days since J2000.
 pub fn parse_date(text: &str) -> Option<f64> {
-    let date = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
-    Some(days_since_j2000(date.and_hms_opt(0, 0, 0)?.and_utc()))
+    let text = text.trim();
+    let when = match chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M") {
+        Ok(t) => t,
+        Err(_) => NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .ok()?
+            .and_hms_opt(0, 0, 0)?,
+    };
+    Some(days_since_j2000(when.and_utc()))
 }
 
 impl SimClock {
@@ -403,12 +409,12 @@ fn time_bar(
                 ui.label("Go to");
                 let invalid_before = input.invalid;
                 let mut edit = egui::TextEdit::singleline(&mut input.text)
-                    .hint_text("YYYY-MM-DD")
+                    .hint_text("YYYY-MM-DD [HH:MM]")
                     .desired_width(96.0);
                 if invalid_before {
                     edit = edit.text_color(egui::Color32::from_rgb(255, 110, 110));
                 }
-                let response = ui.add_sized([96.0, 20.0], edit);
+                let response = ui.add_sized([128.0, 20.0], edit);
                 if response.changed() {
                     input.invalid = false;
                 }
@@ -416,7 +422,10 @@ fn time_bar(
                     go_to(input, &mut clock);
                 }
                 if input.invalid {
-                    ui.colored_label(egui::Color32::from_rgb(255, 110, 110), "Use YYYY-MM-DD");
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 110, 110),
+                        "Use YYYY-MM-DD or YYYY-MM-DD HH:MM (UTC)",
+                    );
                 }
                 if !in_valid_range(clock.days_since_j2000) {
                     ui.colored_label(
@@ -614,6 +623,10 @@ mod tests {
         assert_eq!(parse_date(" 2000-01-02 "), Some(0.5));
         assert_eq!(parse_date("2000-13-01"), None);
         assert_eq!(parse_date("tomorrow"), None);
+        // An optional UTC time of day.
+        assert_eq!(parse_date("2000-01-02 12:00"), Some(1.0));
+        assert_eq!(parse_date("2000-01-02 06:00"), Some(0.75));
+        assert_eq!(parse_date("2000-01-02 25:00"), None);
     }
 
     fn clock() -> SimClock {

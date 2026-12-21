@@ -346,6 +346,7 @@ fn initial_saved_bodies(days_since_j2000: f64) -> Vec<SavedBody> {
                 .parent
                 .as_ref()
                 .and_then(|p| initial.iter().position(|x| x.name == *p)),
+            star: false,
         })
         .collect()
 }
@@ -387,6 +388,13 @@ fn spawn_saved(spawner: &mut BodySpawner, world: &mut SandboxWorld, bodies: &[Sa
             mass: b.mass_kg,
         };
         world.push(b.name.clone(), body, e, parent, b.radius_km);
+        // The real Sun brings its own light; any other star gets it here.
+        if b.star && !(b.builtin && b.name == "Sun") {
+            spawner
+                .commands
+                .entity(e)
+                .with_child(crate::scene::sun_light());
+        }
     }
 }
 
@@ -395,6 +403,7 @@ fn snapshot(
     world: &SandboxWorld,
     days_since_j2000: f64,
     markers: &Query<(&BodyMarker, &LineColor)>,
+    star: Option<Entity>,
 ) -> SandboxSave {
     let bodies = (0..world.bodies.len())
         .map(|i| {
@@ -412,6 +421,7 @@ fn snapshot(
                 pos: b.pos.to_array(),
                 vel: b.vel.to_array(),
                 parent: world.parent_index(i),
+                star: star == Some(world.entities[i]),
             }
         })
         .collect();
@@ -592,11 +602,15 @@ fn resolve_collisions(
     mut markers: Query<&mut BodyMarker>,
     lights: Query<(Entity, &ChildOf), With<PointLight>>,
 ) {
+    // Where each light is, kept up to date through this step's merges (the queued
+    // re-parenting has not happened yet, so ChildOf would be stale on a chain of merges).
+    let mut holders: Vec<(Entity, Entity)> = lights.iter().map(|(l, p)| (l, p.parent())).collect();
     for (kept, gone) in world.merge_collisions() {
         // A swallowed star's light carries on from the body that swallowed it.
-        for (light, parent) in &lights {
-            if parent.parent() == gone {
-                commands.entity(kept).add_child(light);
+        for (light, holder) in &mut holders {
+            if *holder == gone {
+                *holder = kept;
+                commands.entity(kept).add_child(*light);
             }
         }
         commands.entity(gone).despawn();
@@ -634,7 +648,10 @@ fn handle_save_load(
     mut state: ResMut<FormState>,
     (mut clock, mut selected): (ResMut<SimClock>, ResMut<Selected>),
     path: Res<SavePath>,
-    markers: Query<(&BodyMarker, &LineColor)>,
+    (markers, lights): (
+        Query<(&BodyMarker, &LineColor)>,
+        Query<&ChildOf, With<PointLight>>,
+    ),
 ) {
     for request in requests.read() {
         let Some(path) = &path.0 else {
@@ -643,7 +660,8 @@ fn handle_save_load(
         };
         state.save_status = Some(match request {
             SaveLoad::Save => {
-                let save = snapshot(&world, clock.days_since_j2000, &markers);
+                let star = lights.iter().next().map(|c| c.parent());
+                let save = snapshot(&world, clock.days_since_j2000, &markers, star);
                 match crate::save::write(path, &save) {
                     Ok(()) => format!("Saved {} bodies", save.bodies.len()),
                     Err(e) => e,
@@ -1311,6 +1329,105 @@ mod tests {
             .clone()
             .unwrap_or_default();
         assert!(err.contains("full"), "{err}");
+    }
+
+    #[test]
+    fn light_survives_a_chain_of_merges_in_one_step() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<SandboxWorld>()
+            .init_resource::<Selected>();
+        let marker = |name: &str| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: 1.0,
+            builtin: false,
+        };
+        let sun = app
+            .world_mut()
+            .spawn((marker("Sun"), Transform::default()))
+            .id();
+        let light = app
+            .world_mut()
+            .spawn((PointLight::default(), ChildOf(sun)))
+            .id();
+        let a = app
+            .world_mut()
+            .spawn((marker("A"), Transform::default()))
+            .id();
+        let b = app
+            .world_mut()
+            .spawn((marker("B"), Transform::default()))
+            .id();
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            let body = |x: f64, m: f64| Body {
+                pos: DVec3::new(x, 0.0, 0.0),
+                vel: DVec3::ZERO,
+                mass: m,
+            };
+            // The Sun touches A (heavier), and A touches B (heavier still).
+            w.push("Sun".into(), body(0.0, 2e30), sun, None, 700_000.0);
+            w.push("A".into(), body(1.0e9, 3e30), a, None, 700_000.0);
+            w.push("B".into(), body(2.0e9, 1e31), b, None, 700_000.0);
+        }
+        app.world_mut().run_system_once(resolve_collisions).unwrap();
+        assert!(
+            app.world().get_entity(light).is_ok(),
+            "the light survives both merges"
+        );
+        assert_eq!(
+            app.world().get::<ChildOf>(light).map(|c| c.parent()),
+            Some(b)
+        );
+    }
+
+    #[test]
+    fn a_passed_on_light_survives_save_and_load() {
+        let dir =
+            std::env::temp_dir().join(format!("solar-system-light-test-{}", std::process::id()));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<SandboxWorld>()
+            .init_resource::<Selected>()
+            .init_resource::<FormState>()
+            .insert_resource(SavePath(Some(dir.join("sandbox.json"))))
+            .add_message::<SaveLoad>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, handle_save_load);
+        app.update();
+        // Jupiter swallowed the Sun: the light now hangs on Jupiter and the Sun is gone.
+        let (sun, jupiter) = {
+            let w = app.world().resource::<SandboxWorld>();
+            let at = |n: &str| w.entities[w.names.iter().position(|x| x == n).unwrap()];
+            (at("Sun"), at("Jupiter"))
+        };
+        let light = app
+            .world_mut()
+            .query_filtered::<Entity, With<PointLight>>()
+            .single(app.world())
+            .unwrap();
+        app.world_mut().entity_mut(jupiter).add_child(light);
+        app.world_mut().despawn(sun);
+        app.world_mut().resource_mut::<SandboxWorld>().remove(0);
+        app.world_mut().write_message(SaveLoad::Save);
+        app.update();
+        app.world_mut().write_message(SaveLoad::Load);
+        app.update();
+        app.update();
+        let lights: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<&ChildOf, With<PointLight>>()
+            .iter(app.world())
+            .map(|c| c.parent())
+            .collect();
+        assert_eq!(lights.len(), 1, "exactly one star light after loading");
+        let holder = app.world().get::<BodyMarker>(lights[0]).unwrap();
+        assert_eq!(holder.name, "Jupiter");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {

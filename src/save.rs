@@ -22,6 +22,10 @@ pub struct SavedBody {
     pub vel: [f64; 3],
     /// Index of the planet this moon orbits, in `bodies`.
     pub parent: Option<usize>,
+    /// Carries the star's light (the Sun, or whatever swallowed it). Older saves lack it:
+    /// then the real Sun shines as usual.
+    #[serde(default)]
+    pub star: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -139,6 +143,7 @@ mod tests {
             pos: [1e11, 0.0, 2e10],
             vel: [0.0, 0.0, -3e4],
             parent: None,
+            star: false,
         }
     }
 

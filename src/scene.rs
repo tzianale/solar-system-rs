@@ -174,6 +174,17 @@ impl BodySpawner<'_, '_> {
     }
 }
 
+/// The Sun's light (also handed to whatever swallows the Sun).
+pub fn sun_light() -> PointLight {
+    PointLight {
+        intensity: 1.5e9,
+        range: 1.0e6,
+        radius: 0.5,
+        shadow_maps_enabled: false,
+        ..default()
+    }
+}
+
 fn spawn_body(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -220,13 +231,7 @@ fn spawn_body(
         Transform::default(),
     ));
     if is_sun {
-        entity.with_child(PointLight {
-            intensity: 1.5e9,
-            range: 1.0e6,
-            radius: 0.5,
-            shadow_maps_enabled: false,
-            ..default()
-        });
+        entity.with_child(sun_light());
     }
     if name == "Saturn" {
         let ring = materials.add(StandardMaterial {

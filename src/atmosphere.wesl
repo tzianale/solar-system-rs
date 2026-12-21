@@ -19,7 +19,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let l = normalize(atmo.sun_position.xyz - in.world_position.xyz);
     let rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
     let day = smoothstep(-0.25, 0.45, dot(n, l));
-    let glow = atmo.color.rgb * atmo.color.a * rim * day;
+    // Capped at white so the shell alone never crosses the bloom threshold (only the Sun glows).
+    let glow = min(atmo.color.rgb * atmo.color.a * rim * day, vec3(1.0));
     // Bevy draws AlphaMode::Add as premultiplied blending: alpha 0 means "add the colour".
     return vec4(glow, 0.0);
 }

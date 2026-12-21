@@ -9,12 +9,15 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
   system, including the Moon, the Galilean moons and Titan as real N-body bodies. Add bodies with
   any mass, size, colour, position and velocity, remove them, watch their trails, run time
   backwards, and save/load the whole sandbox. Bodies that touch merge (mass and momentum
-  conserved; a swallowed Sun's light passes to whatever swallowed it). Up to 64 bodies.
+  conserved; a swallowed Sun's light passes to whatever swallowed it). Up to 64 bodies, so saves
+  from older builds with more than 64 bodies no longer load.
 - **Earth** shows city lights on its night side and a drifting cloud layer. Earth, Venus, Mars
   and Titan glow with a thin atmosphere at their sunlit limb, and the Sun glows (bloom).
 - **Shadows:** moons cast eclipse shadows and Saturn's rings take the planet's shadow (Enlarged
-  mode; at true size bodies are far below the shadow map's resolution). Try Go to 2027-08-02 with
-  Earth selected: the Moon's shadow falls on North Africa.
+  mode; at true size bodies are far below the shadow map's resolution). Try Go to
+  `2027-08-02 10:07` with Earth selected, pause, and turn the camera to the day side: the Moon's
+  shadow falls on North Africa. In Enlarged mode the Moon is drawn big and far out, so its shadow is
+  oversized and touches Earth at most new moons, not only real eclipses.
 - **Asteroid belt:** 3,000 asteroids between Mars and Jupiter on Kepler orbits, with the Kirkwood
   gaps Jupiter clears. They are decorative: no gravity either way.
 - **Moons** keep their near side to their planet (tidally locked).
