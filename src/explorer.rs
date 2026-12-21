@@ -167,6 +167,7 @@ fn setup(mut spawner: BodySpawner, mut date_input: ResMut<DateInput>) {
                 parent,
                 elements: m,
             },
+            crate::scene::ParentBody(parent),
             DespawnOnExit(AppState::Explorer),
         ));
     }
@@ -319,6 +320,7 @@ fn time_bar(
     mut clock: ResMut<SimClock>,
     mut input: ResMut<DateInput>,
     mut size_mode: ResMut<crate::scale::SizeMode>,
+    mut view: ResMut<crate::ui::ViewOptions>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let input = &mut *input;
@@ -343,7 +345,7 @@ fn time_bar(
                     clock.days_since_j2000 = days_since_j2000(Utc::now());
                 }
                 ui.separator();
-                crate::ui::view_controls(ui, &mut size_mode);
+                crate::ui::view_controls(ui, &mut size_mode, &mut view);
                 ui.separator();
                 ui.label("Go to");
                 let invalid_before = input.invalid;

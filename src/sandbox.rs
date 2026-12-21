@@ -263,6 +263,12 @@ fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
         let parent = parent
             .and_then(|p| world.names.iter().position(|n| *n == p))
             .map(|i| world.entities[i]);
+        if let Some(p) = parent {
+            spawner
+                .commands
+                .entity(e)
+                .insert(crate::scene::ParentBody(p));
+        }
         world.push(name, body, e, parent, radius);
     }
 }
@@ -447,6 +453,7 @@ fn sandbox_time_bar(
     mut clock: ResMut<SimClock>,
     world: Res<SandboxWorld>,
     mut size_mode: ResMut<crate::scale::SizeMode>,
+    mut view: ResMut<crate::ui::ViewOptions>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     egui::Window::new("time")
@@ -467,7 +474,7 @@ fn sandbox_time_bar(
                 ui.separator();
                 crate::explorer::playback_controls(ui, &mut clock);
                 ui.separator();
-                crate::ui::view_controls(ui, &mut size_mode);
+                crate::ui::view_controls(ui, &mut size_mode, &mut view);
                 ui.separator();
                 ui.label(format!("{} bodies", world.bodies.len()));
             });

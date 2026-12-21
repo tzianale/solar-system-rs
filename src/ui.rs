@@ -40,11 +40,30 @@ impl PlanetInfoDb {
     }
 }
 
+/// View toggles shared by both modes.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct ViewOptions {
+    /// Name labels over bodies.
+    pub labels: bool,
+    /// The list of bodies to pick from.
+    pub body_list: bool,
+}
+
+impl Default for ViewOptions {
+    fn default() -> Self {
+        ViewOptions {
+            labels: true,
+            body_list: false,
+        }
+    }
+}
+
 /// Keyboard shortcuts for view options: R toggles real sizes.
 pub fn view_keys(
     keys: Res<ButtonInput<KeyCode>>,
     typing: Res<crate::app::TextInputFocused>,
     mut mode: ResMut<crate::scale::SizeMode>,
+    mut opts: ResMut<ViewOptions>,
 ) {
     use crate::scale::SizeMode;
     if typing.0 {
@@ -56,10 +75,26 @@ pub fn view_keys(
             SizeMode::True => SizeMode::Enlarged,
         };
     }
+    if keys.just_pressed(KeyCode::KeyL) {
+        opts.labels = !opts.labels;
+    }
+    if keys.just_pressed(KeyCode::KeyB) {
+        opts.body_list = !opts.body_list;
+    }
 }
 
 /// View options shown in both modes' time bars.
-pub fn view_controls(ui: &mut egui::Ui, mode: &mut ResMut<crate::scale::SizeMode>) {
+pub fn view_controls(
+    ui: &mut egui::Ui,
+    mode: &mut ResMut<crate::scale::SizeMode>,
+    opts: &mut ResMut<ViewOptions>,
+) {
+    let mut v = **opts;
+    ui.checkbox(&mut v.labels, "Labels")
+        .on_hover_text("L: name labels");
+    ui.toggle_value(&mut v.body_list, "☰ Bodies")
+        .on_hover_text("B: list of bodies");
+    opts.set_if_neq(v);
     use crate::scale::SizeMode;
     let mut real = **mode == SizeMode::True;
     if ui
@@ -81,6 +116,7 @@ pub struct InfoPanelPlugin;
 impl Plugin for InfoPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlanetInfoDb>()
+            .init_resource::<ViewOptions>()
             .add_systems(
                 Update,
                 (view_keys, crate::explorer::clock_keys).run_if(not(in_state(AppState::Menu))),
@@ -143,13 +179,16 @@ fn info_panel(
 fn help_hint(mut contexts: EguiContexts) -> Result {
     let ctx = contexts.ctx_mut()?;
     egui::Area::new(egui::Id::new("help_hint"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 8.0])
         .interactable(false)
         .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · R real sizes · Space pause · T reverse · Esc menu")
-                    .small()
-                    .color(egui::Color32::from_gray(150)),
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · R real sizes · L labels · B bodies · Space pause · T reverse · Esc menu")
+                        .small()
+                        .color(egui::Color32::from_gray(150)),
+                )
+                .extend(),
             );
         });
     Ok(())
@@ -160,12 +199,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn l_and_b_keys_toggle_labels_and_body_list() {
+        use crate::app::TextInputFocused;
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<crate::scale::SizeMode>()
+            .init_resource::<ViewOptions>()
+            .init_resource::<TextInputFocused>()
+            .init_resource::<ButtonInput<KeyCode>>()
+            .add_systems(Update, view_keys);
+        let before = *app.world().resource::<ViewOptions>();
+        let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+        keys.press(KeyCode::KeyL);
+        keys.press(KeyCode::KeyB);
+        app.update();
+        let after = *app.world().resource::<ViewOptions>();
+        assert_eq!(after.labels, !before.labels);
+        assert_eq!(after.body_list, !before.body_list);
+    }
+
+    #[test]
     fn r_key_toggles_real_sizes() {
         use crate::app::TextInputFocused;
         use crate::scale::SizeMode;
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .init_resource::<SizeMode>()
+            .init_resource::<ViewOptions>()
             .init_resource::<TextInputFocused>()
             .init_resource::<ButtonInput<KeyCode>>()
             .add_systems(Update, view_keys);

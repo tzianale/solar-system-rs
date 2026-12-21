@@ -43,6 +43,10 @@ pub struct BodyMarker {
 }
 
 /// The body the camera is following, if any.
+/// A moon's planet, for listing moons under it.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct ParentBody(pub Entity);
+
 #[derive(Resource, Default, Debug)]
 pub struct Selected(pub Option<Entity>);
 
@@ -244,6 +248,11 @@ pub fn moon_world_offset(
         parent_display_radius,
         mode,
     ))
+}
+
+/// Position of a real body in the facts table (Sun, planets outwards, then moons).
+pub fn facts_index(name: &str) -> Option<usize> {
+    BODY_FACTS.iter().position(|f| f.0 == name)
 }
 
 /// Rotation that tilts a body's spin axis (and equator) by its axial tilt.
