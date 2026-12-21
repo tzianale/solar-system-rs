@@ -47,7 +47,12 @@ fn spawn_main_camera(mut commands: Commands) {
         Transform::from_xyz(0.0, 400.0, 800.0).looking_at(Vec3::ZERO, Vec3::Y),
         // HDR + bloom: the Sun glows.
         bevy::post_process::bloom::Bloom {
-            intensity: 0.25,
+            intensity: 0.3,
+            // Only colours brighter than white glow: the Sun, not sunlit planets.
+            prefilter: bevy::post_process::bloom::BloomPrefilter {
+                threshold: 1.0,
+                threshold_softness: 0.3,
+            },
             ..bevy::post_process::bloom::Bloom::NATURAL
         },
         PanOrbitCamera {
@@ -213,6 +218,12 @@ mod tests {
             .world_mut()
             .query_filtered::<Entity, (With<MainCamera>, With<bevy::post_process::bloom::Bloom>)>();
         assert_eq!(q.iter(app.world()).count(), 1);
+        let mut b = app.world_mut().query::<&bevy::post_process::bloom::Bloom>();
+        let bloom = b.single(app.world()).unwrap();
+        assert!(
+            bloom.prefilter.threshold >= 1.0,
+            "only HDR-bright things (the Sun) should glow"
+        );
     }
 
     #[test]

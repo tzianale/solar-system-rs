@@ -9,8 +9,15 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
   system, including the Moon, the Galilean moons and Titan as real N-body bodies. Add bodies with
   any mass, size, colour, position and velocity, remove them, watch their trails, run time
   backwards, and save/load the whole sandbox. Bodies that touch merge (mass and momentum
-  conserved).
-- **Earth** shows city lights on its night side and a drifting cloud layer.
+  conserved; a swallowed Sun's light passes to whatever swallowed it). Up to 64 bodies.
+- **Earth** shows city lights on its night side and a drifting cloud layer. Earth, Venus, Mars
+  and Titan glow with a thin atmosphere at their sunlit limb, and the Sun glows (bloom).
+- **Shadows:** moons cast eclipse shadows and Saturn's rings take the planet's shadow (Enlarged
+  mode; at true size bodies are far below the shadow map's resolution). Try Go to 2027-08-02 with
+  Earth selected: the Moon's shadow falls on North Africa.
+- **Asteroid belt:** 3,000 asteroids between Mars and Jupiter on Kepler orbits, with the Kirkwood
+  gaps Jupiter clears. They are decorative: no gravity either way.
+- **Moons** keep their near side to their planet (tidally locked).
 - **Labels** name every body (overlapping labels give way to the bigger body), and the **Bodies**
   list picks any body, moons listed under their planet.
 
@@ -50,7 +57,8 @@ This build turns off Bevy's audio and gamepad features, so it needs no ALSA or u
 Distances are true to scale (1 AU = 100 world units). By default body sizes are exaggerated
 (`2 × cbrt(radius / Earth radius)`), the Sun is drawn smaller than it really is, and moons are pushed
 out so they clear their enlarged planet. Tick **Real sizes** (or press `R`) for true scale: bodies
-and moon distances exactly to scale, with the camera reframing the selected body.
+and moon distances exactly to scale, with the camera reframing the selected body. The scene is
+re-centred on whatever you select, so even 11 km Phobos renders crisply at true size.
 
 ## Saves
 
