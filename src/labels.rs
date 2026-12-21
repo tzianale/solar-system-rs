@@ -221,7 +221,7 @@ mod tests {
     #[test]
     fn list_follows_distance_from_the_sun() {
         let e = |i| Entity::from_raw_u32(i).unwrap();
-        let mut names = vec![
+        let mut names = [
             ("Pluto", true, 1),
             ("Rogue", false, 2),
             ("Io", true, 3),
