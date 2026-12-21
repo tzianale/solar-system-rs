@@ -39,17 +39,13 @@ pub fn build_app() -> App {
             ..default()
         }))
         .add_plugins(bevy_egui::EguiPlugin::default())
-        .add_plugins((AppStatePlugin, crate::menu::MenuPlugin))
-        .add_systems(Startup, spawn_main_camera);
+        .add_plugins((
+            AppStatePlugin,
+            crate::menu::MenuPlugin,
+            crate::camera::CameraPlugin,
+            crate::scene::ScenePlugin,
+        ));
     app
-}
-
-/// Marks the one camera that lives for the whole app (egui draws on it too).
-#[derive(Component)]
-pub struct MainCamera;
-
-fn spawn_main_camera(mut commands: Commands) {
-    commands.spawn((MainCamera, Camera3d::default(), Transform::from_xyz(0.0, 300.0, 600.0).looking_at(Vec3::ZERO, Vec3::Y)));
 }
 
 #[cfg(test)]
