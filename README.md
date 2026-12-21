@@ -108,3 +108,8 @@ body list, state switching, keys and click selection.
 - Other moon surfaces (Io, Europa, Ganymede, Callisto, Titan, Phobos, Deimos): procedurally generated, stylised.
 - Orbital elements: E. M. Standish, JPL, "Keplerian Elements for Approximate Positions of the Major Planets".
 - Star skybox and planet texts: carried over from the original Unity project (Team-42, ZHAW).
+
+## License
+
+The code is under the [MIT License](LICENSE). The planet and Moon textures in `assets/textures` keep
+their own licence (Solar System Scope, CC BY 4.0, see Credits).
