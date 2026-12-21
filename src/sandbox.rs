@@ -141,6 +141,35 @@ impl SandboxWorld {
         }
     }
 
+    /// Merge every pair of touching bodies into the heavier one (mass and momentum
+    /// conserved, volumes added). Returns (kept, removed) entity pairs.
+    pub fn merge_collisions(&mut self) -> Vec<(Entity, Entity)> {
+        let mut merged = Vec::new();
+        while let Some((i, j)) = first_contact(&self.bodies, &self.radii_m()) {
+            let (keep, gone) = if self.bodies[i].mass >= self.bodies[j].mass {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let (a, b) = (self.bodies[keep], self.bodies[gone]);
+            let mass = a.mass + b.mass;
+            self.bodies[keep] = Body {
+                pos: (a.pos * a.mass + b.pos * b.mass) / mass,
+                vel: (a.vel * a.mass + b.vel * b.mass) / mass,
+                mass,
+            };
+            self.radii_km[keep] =
+                (self.radii_km[keep].powi(3) + self.radii_km[gone].powi(3)).cbrt();
+            merged.push((self.entities[keep], self.entities[gone]));
+            self.remove(gone);
+        }
+        merged
+    }
+
+    pub fn radii_m(&self) -> Vec<f64> {
+        self.radii_km.iter().map(|r| r * 1000.0).collect()
+    }
+
     pub fn parent_index(&self, i: usize) -> Option<usize> {
         self.parents[i].and_then(|p| self.index_of(p))
     }
@@ -201,6 +230,7 @@ impl Plugin for SandboxPlugin {
                 (
                     handle_add_body,
                     simulate,
+                    resolve_collisions,
                     place_bodies,
                     update_trails,
                     draw_trails,
@@ -326,7 +356,11 @@ pub fn solar_system_with_moons(days_since_j2000: f64) -> Vec<InitialBody> {
 /// Advance the bodies by up to `sim_secs`, shrinking the step near close encounters.
 /// Returns how much time was actually simulated (less only if the step budget ran out).
 pub fn advance_bodies(bodies: &mut [Body], sim_secs: f64) -> f64 {
-    // Verlet is time-reversible, so running backwards is just negative steps.
+    advance_with_contacts(bodies, &[], sim_secs)
+}
+
+/// Like `advance_bodies`, but stops early as soon as two bodies touch (`radii_m` per body).
+pub fn advance_with_contacts(bodies: &mut [Body], radii_m: &[f64], sim_secs: f64) -> f64 {
     let (sign, total) = (sim_secs.signum(), sim_secs.abs());
     let mut done = 0.0;
     let mut steps = 0;
@@ -335,8 +369,23 @@ pub fn advance_bodies(bodies: &mut [Body], sim_secs: f64) -> f64 {
         step(bodies, sign * dt);
         done += dt;
         steps += 1;
+        if first_contact(bodies, radii_m).is_some() {
+            break;
+        }
     }
     sign * done
+}
+
+/// The first pair of bodies whose surfaces touch, if any (no radii means no contacts).
+fn first_contact(bodies: &[Body], radii_m: &[f64]) -> Option<(usize, usize)> {
+    if radii_m.len() != bodies.len() {
+        return None;
+    }
+    (0..bodies.len()).find_map(|i| {
+        ((i + 1)..bodies.len())
+            .find(|&j| bodies[i].pos.distance(bodies[j].pos) < radii_m[i] + radii_m[j])
+            .map(|j| (i, j))
+    })
 }
 
 /// Largest physics step, in seconds.
@@ -371,11 +420,32 @@ fn reset_form(mut state: ResMut<FormState>) {
     state.error = None;
 }
 
+/// Merge touching bodies and update the scene to match.
+fn resolve_collisions(
+    mut commands: Commands,
+    mut world: ResMut<SandboxWorld>,
+    mut selected: ResMut<Selected>,
+    mut markers: Query<&mut BodyMarker>,
+) {
+    for (kept, gone) in world.merge_collisions() {
+        commands.entity(gone).despawn();
+        if selected.0 == Some(gone) {
+            selected.0 = Some(kept);
+        }
+        if let Some(i) = world.entities.iter().position(|&e| e == kept)
+            && let Ok(mut marker) = markers.get_mut(kept)
+        {
+            marker.radius_km = world.radii_km[i];
+        }
+    }
+}
+
 fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<SandboxWorld>) {
     let before = clock.days_since_j2000;
     advance(&mut clock, time.delta_secs_f64());
     let wanted = (clock.days_since_j2000 - before) * 86_400.0;
-    let done = advance_bodies(&mut world.bodies, wanted);
+    let radii_m = world.radii_m();
+    let done = advance_with_contacts(&mut world.bodies, &radii_m, wanted);
     // If the step budget ran out, keep the shown date honest.
     clock.days_since_j2000 -= (wanted - done) / 86_400.0;
 }
@@ -641,6 +711,60 @@ mod tests {
         assert_eq!(app.world().get::<BodyMarker>(e).unwrap().name, "Nova");
     }
 
+    #[test]
+    fn collision_despawns_the_smaller_body_and_grows_the_survivor() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<SandboxWorld>()
+            .init_resource::<Selected>();
+        let marker = |name: &str, r: f64| BodyMarker {
+            name: name.into(),
+            radius: 1.0,
+            radius_km: r,
+            builtin: false,
+        };
+        let big = app.world_mut().spawn(marker("Big", 6000.0)).id();
+        let small = app.world_mut().spawn(marker("Small", 2000.0)).id();
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            w.push(
+                "Big".into(),
+                Body {
+                    pos: DVec3::ZERO,
+                    vel: DVec3::ZERO,
+                    mass: 6e24,
+                },
+                big,
+                None,
+                6000.0,
+            );
+            w.push(
+                "Small".into(),
+                Body {
+                    pos: DVec3::new(7e6, 0.0, 0.0),
+                    vel: DVec3::ZERO,
+                    mass: 1e22,
+                },
+                small,
+                None,
+                2000.0,
+            );
+        }
+        app.world_mut().resource_mut::<Selected>().0 = Some(small);
+        app.world_mut().run_system_once(resolve_collisions).unwrap();
+        assert!(
+            app.world().get_entity(small).is_err(),
+            "absorbed body despawned"
+        );
+        let r = app.world().get::<BodyMarker>(big).unwrap().radius_km;
+        assert!((r - (6000f64.powi(3) + 2000f64.powi(3)).cbrt()).abs() < 1e-6);
+        assert_eq!(
+            app.world().resource::<Selected>().0,
+            Some(big),
+            "selection follows the merge"
+        );
+    }
+
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {
         use crate::physics::nbody::G;
         let (m, ra, rp) = (1.989e30, AU_M, periapsis_au * AU_M);
@@ -730,6 +854,72 @@ mod tests {
                 a.pos.distance(b.pos)
             );
         }
+    }
+
+    fn ent(i: u32) -> Entity {
+        Entity::from_raw_u32(i).unwrap()
+    }
+
+    #[test]
+    fn touching_bodies_merge_conserving_mass_and_momentum() {
+        let mut w = SandboxWorld::default();
+        let big = Body {
+            pos: DVec3::ZERO,
+            vel: DVec3::new(0.0, 0.0, 1000.0),
+            mass: 6e24,
+        };
+        let small = Body {
+            pos: DVec3::new(7.0e6, 0.0, 0.0),
+            vel: DVec3::new(-5000.0, 0.0, 0.0),
+            mass: 7e22,
+        };
+        w.push("Earth".into(), big, ent(1), None, 6378.0);
+        w.push("Rock".into(), small, ent(2), None, 1737.0);
+        let p_before = big.vel * big.mass + small.vel * small.mass;
+        let merged = w.merge_collisions();
+        assert_eq!(merged, vec![(ent(1), ent(2))]);
+        assert_eq!(w.names, vec!["Earth".to_string()]);
+        let b = w.bodies[0];
+        assert_eq!(b.mass, 6e24 + 7e22);
+        assert!((b.vel * b.mass - p_before).length() < 1e10);
+        let r = (6378f64.powi(3) + 1737f64.powi(3)).cbrt();
+        assert!((w.radii_km[0] - r).abs() < 1e-6);
+    }
+
+    #[test]
+    fn bodies_apart_do_not_merge() {
+        let mut w = SandboxWorld::default();
+        let b = |x: f64| Body {
+            pos: DVec3::new(x, 0.0, 0.0),
+            vel: DVec3::ZERO,
+            mass: 1e20,
+        };
+        w.push("A".into(), b(0.0), ent(1), None, 1000.0);
+        w.push("B".into(), b(2.1e6), ent(2), None, 1000.0);
+        assert!(w.merge_collisions().is_empty());
+        assert_eq!(w.bodies.len(), 2);
+    }
+
+    #[test]
+    fn fast_impactor_is_caught_mid_frame() {
+        // 50 km/s at a 6378 km planet from 1e8 m away: a one-hour frame would pass straight through.
+        let mut bodies = vec![
+            Body {
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                mass: 6e24,
+            },
+            Body {
+                pos: DVec3::new(1e8, 0.0, 0.0),
+                vel: DVec3::new(-50_000.0, 0.0, 0.0),
+                mass: 1e15,
+            },
+        ];
+        let radii_m = [6.378e6, 1e3];
+        let done = advance_with_contacts(&mut bodies, &radii_m, 3600.0);
+        assert!(done < 3600.0, "stopped at contact");
+        let d = bodies[0].pos.distance(bodies[1].pos);
+        assert!(d <= 6.378e6 + 1e3 && d > 5.0e6, "contact distance {d}");
     }
 
     #[test]
