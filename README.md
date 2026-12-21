@@ -2,12 +2,17 @@
 
 A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator. No Unity needed.
 
-- **Explorer:** the Sun and the nine planets at their real positions for any date (JPL Keplerian
-  elements), with orbit lines, a time bar (pause, 1 day/s to 1 year/s, "Today", go to a date) and
-  an info panel for the selected planet.
+- **Explorer:** the Sun, the nine planets and eight major moons (the Moon, Phobos, Deimos, Io,
+  Europa, Ganymede, Callisto, Titan) at their real positions for any date, with orbit lines, a time
+  bar (forward/reverse, pause, 1 day/s to 1 year/s, "Today", go to a date) and an info panel.
 - **Sandbox:** real Newtonian gravity (SI units, velocity-Verlet) starting from today's solar
-  system. Add bodies with any mass, size, colour, position and velocity, remove them, and watch
-  their trails.
+  system, including the Moon, the Galilean moons and Titan as real N-body bodies. Add bodies with
+  any mass, size, colour, position and velocity, remove them, watch their trails, run time
+  backwards, and save/load the whole sandbox. Bodies that touch merge (mass and momentum
+  conserved).
+- **Earth** shows city lights on its night side and a drifting cloud layer.
+- **Labels** name every body (overlapping labels give way to the bigger body), and the **Bodies**
+  list picks any body, moons listed under their planet.
 
 ## Run
 
@@ -33,13 +38,25 @@ This build turns off Bevy's audio and gamepad features, so it needs no ALSA or u
 | Mouse wheel | Zoom |
 | Click a body / keys `0`–`9` | Select and follow (Sun, Mercury … Pluto) |
 | Backspace | Stop following |
+| `Space` | Pause / play |
+| `T` | Run time forward / backward |
+| `R` | Real sizes on / off |
+| `L` | Name labels on / off |
+| `B` | Bodies list |
 | Esc | Back to the menu |
 
 ## Scale
 
-Distances are true to scale (1 AU = 100 world units). Body sizes are exaggerated
-(`2 × cbrt(radius / Earth radius)`), and the Sun is drawn smaller than it really is, or nothing else
-would be visible.
+Distances are true to scale (1 AU = 100 world units). By default body sizes are exaggerated
+(`2 × cbrt(radius / Earth radius)`), the Sun is drawn smaller than it really is, and moons are pushed
+out so they clear their enlarged planet. Tick **Real sizes** (or press `R`) for true scale: bodies
+and moon distances exactly to scale, with the camera reframing the selected body.
+
+## Saves
+
+Sandbox → **Save** writes one slot to your data folder (`~/.local/share/solar-system-sim/sandbox.json`
+on Linux, `%APPDATA%` on Windows, `~/Library/Application Support` on macOS). **Load** checks the file as
+strictly as the New body form before replacing the sandbox.
 
 ## Tests
 
@@ -47,9 +64,10 @@ would be visible.
 cargo test
 ```
 
-The tests cover the Kepler solver and planet positions, the N-body integrator (energy conservation,
-circular orbits, coincident bodies), CSV parsing, the Sandbox form validation, state switching and
-click selection.
+The tests cover the Kepler solver, planet and moon positions, the N-body integrator (energy
+conservation, moons staying bound for a year, running backwards, collisions and merging), CSV parsing
+and readable numbers, Sandbox form and save-file validation, save/load round trips, labels and the
+body list, state switching, keys and click selection.
 
 ## Credits
 

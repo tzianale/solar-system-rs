@@ -5,14 +5,14 @@
 5 click 800 450
 7.5 shot target/e2e/d2_sun_clicked.png
 # Go to date
-8 click 1040 870
+8 click 1194 870
 8.5 type 1990-01-01
 8.8 key Enter
 # drag speed slider to the right end
-9.5 click 842 870
+9.5 click 732 870
 11 shot target/e2e/d3_date_speed.png
 # bad date
-12 click 1040 870
+12 click 1194 870
 12.3 key Backspace 12
 12.6 type garbage
 12.9 key Enter

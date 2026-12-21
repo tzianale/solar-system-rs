@@ -355,7 +355,7 @@ fn time_bar(
                 if invalid_before {
                     edit = edit.text_color(egui::Color32::from_rgb(255, 110, 110));
                 }
-                let response = ui.add(edit);
+                let response = ui.add_sized([96.0, 20.0], edit);
                 if response.changed() {
                     input.invalid = false;
                 }

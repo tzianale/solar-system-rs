@@ -1,0 +1,30 @@
+# Explorer: Earth with the Moon, then its night side at the June solstice
+2 click 800 430
+3 key Digit3
+6 shot target/e2e/f1_earth_moon.png
+6.5 click 1194 870
+6.8 type 2026-06-21
+7.1 key Enter
+7.5 key Space
+9 shot target/e2e/f2_earth_night.png
+# Jupiter and the Galilean moons, picked from the Bodies list
+9.5 key Space
+10 key KeyB
+11 click 45 478
+14 shot target/e2e/f3_jupiter_moons.png
+# real sizes, then labels off
+14.5 key KeyR
+17 shot target/e2e/f4_real_sizes.png
+17.5 key KeyR
+18 key KeyB
+18.2 key KeyL
+18.4 key Backspace
+19 shot target/e2e/f5_no_labels.png
+# Sandbox: time runs backwards
+19.5 key KeyL
+20 key Escape
+21 click 800 469
+23 key KeyT
+23.2 shot target/e2e/f6_reverse_a.png
+25 shot target/e2e/f7_reverse_b.png
+25.5 quit
