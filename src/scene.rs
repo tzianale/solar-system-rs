@@ -97,13 +97,15 @@ pub struct BodySpawner<'w, 's> {
     pub meshes: ResMut<'w, Assets<Mesh>>,
     pub materials: ResMut<'w, Assets<StandardMaterial>>,
     pub assets: Res<'w, AssetServer>,
+    /// Present in the app (absent in some tests); gives Earth its night lights and clouds.
+    pub earth_materials: Option<ResMut<'w, Assets<crate::earth::EarthMaterial>>>,
 }
 
 impl BodySpawner<'_, '_> {
     /// Spawn a body sphere at the origin; the caller's mode systems move it.
     /// The Sun gets an unlit emissive material and the scene's point light.
     pub fn spawn(&mut self, name: &str, radius_km: f64, color: Color) -> Entity {
-        spawn_body(
+        let e = spawn_body(
             &mut self.commands,
             &mut self.meshes,
             &mut self.materials,
@@ -111,7 +113,20 @@ impl BodySpawner<'_, '_> {
             name,
             radius_km,
             color,
-        )
+        );
+        if name == "Earth"
+            && let Some(earth_materials) = self.earth_materials.as_deref_mut()
+        {
+            crate::earth::decorate_earth(
+                &mut self.commands,
+                e,
+                earth_materials,
+                &mut self.materials,
+                &mut self.meshes,
+                &self.assets,
+            );
+        }
+        e
     }
 
     /// A user-made body: plain coloured sphere, no texture, light or rings, whatever its name.

@@ -3,6 +3,7 @@ pub mod bundle;
 pub mod camera;
 pub mod data;
 pub mod drive;
+pub mod earth;
 pub mod explorer;
 pub mod menu;
 pub mod physics;
