@@ -2,7 +2,7 @@
 //!
 //! Each line is `<seconds> <action> [args]`, run in order once that much time has passed:
 //! `click X Y` (logical pixels), `type TEXT`, `key NAME [COUNT]` (Enter, Escape, Backspace,
-//! Digit3, ...), `shot PATH`, `quit`. The events go through the same message queues winit
+//! Digit3, ...), `shot PATH`, `orbit YAW PITCH` (turn the camera, degrees), `quit`. The events go through the same message queues winit
 //! feeds, so egui and mesh picking see them as real mouse and keyboard input.
 
 use bevy::input::ButtonState;
@@ -19,6 +19,8 @@ enum Action {
     Type(String),
     Key(KeyCode, Key, u32),
     Shot(String),
+    /// Turn the camera by (yaw, pitch) degrees.
+    Orbit(f32, f32),
     Quit,
 }
 
@@ -86,6 +88,13 @@ impl DriveScript {
                     steps.push((t, Action::Key(code, key, count)));
                 }
                 "shot" => steps.push((t, Action::Shot(rest.to_string()))),
+                "orbit" => {
+                    let v: Vec<f32> = rest.split(' ').filter_map(|v| v.parse().ok()).collect();
+                    let [yaw, pitch] = v[..] else {
+                        return Err(bad());
+                    };
+                    steps.push((t, Action::Orbit(yaw, pitch)));
+                }
                 "quit" => steps.push((t, Action::Quit)),
                 _ => return Err(bad()),
             }
@@ -181,6 +190,14 @@ pub fn run_script(
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(path));
         }
+        Action::Orbit(yaw, pitch) => commands.queue(move |world: &mut World| {
+            use bevy_panorbit_camera::PanOrbitCamera;
+            let mut q = world.query::<&mut PanOrbitCamera>();
+            for mut cam in q.iter_mut(world) {
+                cam.target_yaw += yaw.to_radians();
+                cam.target_pitch += pitch.to_radians();
+            }
+        }),
         Action::Quit => {
             exit.write(AppExit::Success);
         }
@@ -189,6 +206,14 @@ pub fn run_script(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn parses_orbit() {
+        let s = DriveScript::parse("2 orbit 180 -10\n").unwrap();
+        assert!(matches!(s.steps[0].1, Action::Orbit(y, p) if y == 180.0 && p == -10.0));
+        assert!(DriveScript::parse("2 orbit 180\n").is_err());
+    }
+
     use super::*;
 
     #[test]

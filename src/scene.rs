@@ -62,7 +62,9 @@ impl Plugin for ScenePlugin {
             .init_resource::<Selected>()
             .init_resource::<SizeMode>()
             .init_resource::<crate::scale::WorldOrigin>()
-            .add_systems(Update, apply_size_mode)
+            .add_systems(Update, (apply_size_mode, shadows_follow_size_mode))
+            // One shadow map covers the whole system: make it fine enough for moons.
+            .insert_resource(bevy::light::PointLightShadowMap { size: 4096 })
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
                 brightness: 250.0,
@@ -301,6 +303,17 @@ pub fn tidal_rotation(name: &str, to_parent: Vec3) -> Quat {
 /// Rotation that tilts a body's spin axis (and equator) by its axial tilt.
 pub fn axial_tilt(name: &str) -> Quat {
     facts(name).map_or(Quat::IDENTITY, |f| Quat::from_rotation_z(f.3.to_radians()))
+}
+
+/// Shadows (eclipses, ring shadows) in Enlarged mode only: at true size bodies are far
+/// smaller than one texel of the Sun's shadow map.
+pub fn shadows_follow_size_mode(mode: Res<SizeMode>, mut lights: Query<&mut PointLight>) {
+    let on = *mode == SizeMode::Enlarged;
+    for mut light in &mut lights {
+        if light.shadow_maps_enabled != on {
+            light.shadow_maps_enabled = on;
+        }
+    }
 }
 
 /// Size every body for the current [`SizeMode`] (meshes are unit spheres).
@@ -591,6 +604,44 @@ mod tests {
         app.world_mut().run_system_once(apply_size_mode).unwrap();
         let s = app.world().get::<Transform>(earth).unwrap().scale.x;
         assert!((s - 0.004_263_4).abs() < 1e-6, "scale {s}");
+    }
+
+    #[test]
+    fn sun_casts_shadows_only_in_enlarged_mode() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = spawn_app();
+        app.init_resource::<SizeMode>();
+        let sun = app
+            .world_mut()
+            .run_system_once(|mut s: BodySpawner| s.spawn("Sun", 696_000.0, Color::WHITE))
+            .unwrap();
+        let light = app
+            .world()
+            .get::<Children>(sun)
+            .unwrap()
+            .iter()
+            .find(|c| app.world().get::<PointLight>(*c).is_some())
+            .unwrap();
+        app.world_mut()
+            .run_system_once(shadows_follow_size_mode)
+            .unwrap();
+        assert!(
+            app.world()
+                .get::<PointLight>(light)
+                .unwrap()
+                .shadow_maps_enabled
+        );
+        *app.world_mut().resource_mut::<SizeMode>() = SizeMode::True;
+        app.world_mut()
+            .run_system_once(shadows_follow_size_mode)
+            .unwrap();
+        assert!(
+            !app.world()
+                .get::<PointLight>(light)
+                .unwrap()
+                .shadow_maps_enabled,
+            "bodies are far below a shadow texel at true size"
+        );
     }
 
     #[test]

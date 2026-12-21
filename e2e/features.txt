@@ -27,4 +27,16 @@
 23 key KeyT
 23.2 shot target/e2e/f6_reverse_a.png
 25 shot target/e2e/f7_reverse_b.png
-25.5 quit
+# Explorer: the 2 Aug 2027 solar eclipse - the Moon's shadow on North Africa
+26 key Escape
+27 click 800 430
+29 key Digit3
+29.5 key Space
+30 click 1194 870
+30.3 type 2027-08-02
+30.6 key Enter
+32 key Space
+32.42 key Space
+32.6 orbit 180 0
+36 shot target/e2e/f8_eclipse.png
+36.5 quit

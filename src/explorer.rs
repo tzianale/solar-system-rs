@@ -86,6 +86,17 @@ struct DateInput {
     invalid: bool,
 }
 
+/// Jump to the typed date (then clear the field), or flag it as invalid.
+fn go_to(input: &mut DateInput, clock: &mut SimClock) {
+    match parse_date(&input.text) {
+        Some(d) => {
+            clock.days_since_j2000 = d;
+            input.text.clear();
+        }
+        None => input.invalid = true,
+    }
+}
+
 /// Speed to apply once a mode has started (from the `--speed N` flag).
 #[derive(Resource)]
 pub struct StartSpeed(pub f64);
@@ -397,10 +408,7 @@ fn time_bar(
                     input.invalid = false;
                 }
                 if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    match parse_date(&input.text) {
-                        Some(d) => clock.days_since_j2000 = d,
-                        None => input.invalid = true,
-                    }
+                    go_to(input, &mut clock);
                 }
                 if input.invalid {
                     ui.colored_label(egui::Color32::from_rgb(255, 110, 110), "Use YYYY-MM-DD");
@@ -419,6 +427,27 @@ fn time_bar(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn go_to_clears_the_field_after_a_jump() {
+        let mut clock = SimClock::now();
+        let mut input = DateInput {
+            text: "2030-06-01".into(),
+            invalid: false,
+        };
+        go_to(&mut input, &mut clock);
+        assert_eq!(
+            date_from_days(clock.days_since_j2000)
+                .format("%Y-%m-%d")
+                .to_string(),
+            "2030-06-01"
+        );
+        assert!(input.text.is_empty(), "ready for the next date");
+        input.text = "garbage".into();
+        go_to(&mut input, &mut clock);
+        assert!(input.invalid);
+        assert_eq!(input.text, "garbage", "a bad date stays so it can be fixed");
+    }
 
     #[test]
     fn sun_moves_with_the_origin() {
