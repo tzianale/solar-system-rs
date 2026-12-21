@@ -67,6 +67,7 @@ pub fn build_app() -> App {
             crate::scene::ScenePlugin,
             crate::earth::EarthPlugin,
             crate::atmosphere::AtmospherePlugin,
+            crate::belt::BeltPlugin,
             crate::labels::LabelsPlugin,
             crate::explorer::ExplorerPlugin,
             crate::sandbox::SandboxPlugin,

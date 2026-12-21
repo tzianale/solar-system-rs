@@ -294,7 +294,12 @@ fn update_origin(
     planets: Query<&KeplerBody>,
     moons: Query<&MoonOf>,
     mut origin: ResMut<WorldOrigin>,
+    belt: Option<ResMut<crate::belt::BeltCenter>>,
 ) {
+    // The Sun sits at the true origin, so the belt circles it there.
+    if let Some(mut belt) = belt {
+        belt.set_if_neq(crate::belt::BeltCenter(Some(crate::physics::DVec3::ZERO)));
+    }
     let anchor = selected
         .0
         .map(|e| moons.get(e).map_or(e, |m| m.parent))
