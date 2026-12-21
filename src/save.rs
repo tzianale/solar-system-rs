@@ -72,6 +72,10 @@ pub fn validate(save: &SandboxSave) -> Result<(), String> {
         if b.parent.is_some_and(|p| p >= n || p == i) {
             return bad("invalid parent");
         }
+        // Moons orbit planets only: a parent must not itself be a moon (no chains or loops).
+        if b.parent.is_some_and(|p| save.bodies[p].parent.is_some()) {
+            return bad("its parent is itself a moon");
+        }
     }
     Ok(())
 }
@@ -224,6 +228,14 @@ mod tests {
                 Box::new(|s| s.bodies[1].parent = Some(7)),
             ),
             ("own parent", Box::new(|s| s.bodies[1].parent = Some(1))),
+            (
+                "moon of a moon",
+                Box::new(|s| {
+                    s.bodies.push(body("Sub"));
+                    s.bodies[2].parent = Some(1);
+                }),
+            ),
+            ("parent loop", Box::new(|s| s.bodies[0].parent = Some(1))),
             ("bad colour", Box::new(|s| s.bodies[0].color[0] = f32::NAN)),
         ];
         assert!(validate(&save()).is_ok());

@@ -38,6 +38,10 @@ pub const MAX_MASS_KG: f64 = 1e35;
 /// Farthest a new body may start from the origin.
 pub const MAX_DISTANCE_AU: f64 = 1e5;
 pub const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
+/// A moon farther than this from its planet is no longer treated as its moon (0.1 AU,
+/// eight times Callisto's orbit).
+const MOON_ESCAPE_M: f64 = 0.1 * crate::physics::nbody::AU_M;
+
 /// Largest radius a body may have (shared with the save-file check).
 pub const MAX_RADIUS_KM: f64 = 1e9;
 
@@ -179,6 +183,17 @@ impl SandboxWorld {
         self.radii_km.iter().map(|r| r * 1000.0).collect()
     }
 
+    /// Unlink moons that have wandered far from their planet.
+    pub fn release_escaped_moons(&mut self) {
+        for i in 0..self.bodies.len() {
+            if let Some(p) = self.parent_index(i)
+                && self.bodies[i].pos.distance(self.bodies[p].pos) > MOON_ESCAPE_M
+            {
+                self.parents[i] = None;
+            }
+        }
+    }
+
     pub fn parent_index(&self, i: usize) -> Option<usize> {
         self.parents[i].and_then(|p| self.index_of(p))
     }
@@ -246,6 +261,7 @@ impl Plugin for SandboxPlugin {
                     handle_save_load,
                     simulate,
                     resolve_collisions,
+                    sync_free_moons,
                     update_origin,
                     place_bodies,
                     update_trails,
@@ -512,6 +528,23 @@ fn max_stable_dt(bodies: &[Body]) -> f64 {
 fn reset_form(mut state: ResMut<FormState>) {
     state.error = None;
     state.save_status = None;
+}
+
+/// Moons whose planet is gone (removed, merged, escaped) become ordinary bodies.
+fn sync_free_moons(
+    mut commands: Commands,
+    mut world: ResMut<SandboxWorld>,
+    linked: Query<Entity, With<crate::scene::ParentBody>>,
+) {
+    world.release_escaped_moons();
+    for (i, &e) in world.entities.iter().enumerate() {
+        if world.parents[i].is_none() && linked.contains(e) {
+            commands
+                .entity(e)
+                .remove::<crate::scene::ParentBody>()
+                .insert(Trail::default());
+        }
+    }
 }
 
 /// Merge touching bodies and update the scene to match.
@@ -1084,6 +1117,43 @@ mod tests {
             (got - want).length() / want.length() < 1e-5,
             "offset {got} vs {want}"
         );
+    }
+
+    #[test]
+    fn escaped_moon_is_released() {
+        let mut w = SandboxWorld::default();
+        let b = |x: f64| Body {
+            pos: DVec3::new(x, 0.0, 0.0),
+            vel: DVec3::ZERO,
+            mass: 1e22,
+        };
+        w.push("Jupiter".into(), b(0.0), ent(1), None, 71492.0);
+        w.push("Io".into(), b(4.2e8), ent(2), Some(ent(1)), 1821.0);
+        w.push("Europa".into(), b(0.2 * AU_M), ent(3), Some(ent(1)), 1560.0);
+        w.release_escaped_moons();
+        assert_eq!(w.parents, vec![None, Some(ent(1)), None]);
+    }
+
+    #[test]
+    fn freed_moon_gets_a_trail_and_loses_its_parent_link() {
+        use bevy::ecs::system::RunSystemOnce;
+        let mut app = App::new();
+        app.init_resource::<SandboxWorld>();
+        let planet = app.world_mut().spawn(Trail::default()).id();
+        let moon = app.world_mut().spawn(crate::scene::ParentBody(planet)).id();
+        {
+            let mut w = app.world_mut().resource_mut::<SandboxWorld>();
+            let b = Body {
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                mass: 1.0,
+            };
+            w.push("Planet".into(), b, planet, None, 1.0);
+            w.push("Moon".into(), b, moon, None, 1.0); // already freed in the world
+        }
+        app.world_mut().run_system_once(sync_free_moons).unwrap();
+        assert!(app.world().get::<Trail>(moon).is_some());
+        assert!(app.world().get::<crate::scene::ParentBody>(moon).is_none());
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {
