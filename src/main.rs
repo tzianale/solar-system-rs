@@ -10,7 +10,9 @@ fn main() {
         _ => None,
     });
     if let Some(state) = start {
-        app.world_mut().resource_mut::<NextState<AppState>>().set(state);
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(state);
     }
     // `--focus NAME` selects a body on start.
     let args: Vec<String> = std::env::args().collect();
@@ -29,8 +31,11 @@ fn main() {
     if let Some(i) = args.iter().position(|a| a == "--screenshot")
         && let Some(path) = args.get(i + 1)
     {
-        app.insert_resource(AutoScreenshot { path: path.clone(), taken: false })
-            .add_systems(Update, auto_screenshot);
+        app.insert_resource(AutoScreenshot {
+            path: path.clone(),
+            taken: false,
+        })
+        .add_systems(Update, auto_screenshot);
     }
     app.run();
 }
@@ -50,7 +55,9 @@ fn auto_screenshot(
     use bevy::render::view::screenshot::{Screenshot, save_to_disk};
     let t = time.elapsed_secs();
     if !shot.taken && t > 6.0 {
-        commands.spawn(Screenshot::primary_window()).observe(save_to_disk(shot.path.clone()));
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(shot.path.clone()));
         shot.taken = true;
     } else if shot.taken && t > 8.0 {
         exit.write(AppExit::Success);

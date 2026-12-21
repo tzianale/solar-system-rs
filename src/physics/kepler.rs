@@ -71,7 +71,8 @@ pub fn days_since_j2000(date: DateTime<Utc>) -> f64 {
 /// Out-of-range values (beyond ±262 000 years) clamp to J2000.
 pub fn date_from_days(days_since_j2000: f64) -> DateTime<Utc> {
     let secs = (days_since_j2000 * 86_400.0).round() as i64 + J2000_UNIX_SECS;
-    DateTime::from_timestamp(secs, 0).unwrap_or(DateTime::from_timestamp(J2000_UNIX_SECS, 0).unwrap())
+    DateTime::from_timestamp(secs, 0)
+        .unwrap_or(DateTime::from_timestamp(J2000_UNIX_SECS, 0).unwrap())
 }
 
 #[cfg(test)]

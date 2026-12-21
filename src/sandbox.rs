@@ -6,7 +6,9 @@ use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
 use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
-use crate::scene::{BodyMarker, LineColor, Selected, body_rotation, default_color, radius_km, spawn_body};
+use crate::scene::{
+    BodyMarker, BodySpawner, LineColor, Selected, body_rotation, default_color, radius_km,
+};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use std::collections::VecDeque;
@@ -57,7 +59,15 @@ pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), Stri
         pos[i] = number(&format!("Position {}", axis[i]), &form.pos_au[i])? * AU_M;
         vel[i] = number(&format!("Velocity {}", axis[i]), &form.vel_kms[i])? * 1000.0;
     }
-    Ok((name.to_string(), Body { pos: DVec3::from_array(pos), vel: DVec3::from_array(vel), mass }, diameter))
+    Ok((
+        name.to_string(),
+        Body {
+            pos: DVec3::from_array(pos),
+            vel: DVec3::from_array(vel),
+            mass,
+        },
+        diameter,
+    ))
 }
 
 impl Default for NewBodyForm {
@@ -102,15 +112,12 @@ pub struct AddBody {
 
 fn handle_add_body(
     mut requests: MessageReader<AddBody>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    assets: Res<AssetServer>,
+    mut spawner: BodySpawner,
     mut world: ResMut<SandboxWorld>,
 ) {
     for req in requests.read() {
         let radius = render_radius(req.diameter_km / 2.0);
-        let e = spawn_sandbox_body(&mut commands, &mut meshes, &mut materials, &assets, &req.name, radius, req.color, req.body.pos);
+        let e = spawn_sandbox_body(&mut spawner, &req.name, radius, req.color, req.body.pos);
         world.names.push(req.name.clone());
         world.bodies.push(req.body);
         world.entities.push(e);
@@ -130,13 +137,27 @@ impl Plugin for SandboxPlugin {
         app.init_resource::<SandboxWorld>()
             .init_resource::<FormState>()
             .add_systems(OnEnter(AppState::Sandbox), setup)
-            .add_systems(OnExit(AppState::Sandbox), |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default())
+            .add_systems(
+                OnExit(AppState::Sandbox),
+                |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default(),
+            )
             .add_message::<AddBody>()
             .add_systems(
                 Update,
-                (handle_add_body, simulate, place_bodies, update_trails, draw_trails).chain().run_if(in_state(AppState::Sandbox)),
+                (
+                    handle_add_body,
+                    simulate,
+                    place_bodies,
+                    update_trails,
+                    draw_trails,
+                )
+                    .chain()
+                    .run_if(in_state(AppState::Sandbox)),
             )
-            .add_systems(EguiPrimaryContextPass, sandbox_ui.run_if(in_state(AppState::Sandbox)));
+            .add_systems(
+                EguiPrimaryContextPass,
+                sandbox_ui.run_if(in_state(AppState::Sandbox)),
+            );
     }
 }
 
@@ -145,17 +166,14 @@ fn to_world(pos_m: DVec3) -> Vec3 {
 }
 
 fn spawn_sandbox_body(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    assets: &AssetServer,
+    spawner: &mut BodySpawner,
     name: &str,
     radius: f32,
     color: Color,
     pos: DVec3,
 ) -> Entity {
-    let e = spawn_body(commands, meshes, materials, assets, name, radius, color);
-    commands.entity(e).insert((
+    let e = spawner.spawn(name, radius, color);
+    spawner.commands.entity(e).insert((
         Transform::from_translation(to_world(pos)),
         Trail::default(),
         DespawnOnExit(AppState::Sandbox),
@@ -163,15 +181,9 @@ fn spawn_sandbox_body(
     e
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    assets: Res<AssetServer>,
-    mut world: ResMut<SandboxWorld>,
-) {
+fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
     let clock = SimClock::now();
-    commands.insert_resource(clock);
+    spawner.commands.insert_resource(clock);
     *world = SandboxWorld::default();
     for (name, body) in solar_system_initial(clock.days_since_j2000) {
         let radius = if name == "Sun" {
@@ -179,14 +191,12 @@ fn setup(
         } else {
             render_radius(radius_km(&name).unwrap_or(3000.0))
         };
-        let e = spawn_sandbox_body(&mut commands, &mut meshes, &mut materials, &assets, &name, radius, default_color(&name), body.pos);
+        let e = spawn_sandbox_body(&mut spawner, &name, radius, default_color(&name), body.pos);
         world.names.push(name);
         world.bodies.push(body);
         world.entities.push(e);
     }
 }
-
-/// Split `sim_secs`
 
 /// Largest physics step, in seconds.
 pub const MAX_DT: f64 = 3600.0;
@@ -226,11 +236,20 @@ fn place_bodies(
 }
 
 fn update_trails(world: Res<SandboxWorld>, mut trails: Query<(&Transform, &mut Trail)>) {
-    let sun = world.entities.first().and_then(|&e| trails.get(e).ok()).map(|(t, _)| t.translation).unwrap_or_default();
+    let sun = world
+        .entities
+        .first()
+        .and_then(|&e| trails.get(e).ok())
+        .map(|(t, _)| t.translation)
+        .unwrap_or_default();
     for (t, mut trail) in &mut trails {
         let p = t.translation;
         let min_step = ((p - sun).length() * TRAIL_SWEEP).max(0.05);
-        if trail.0.back().is_none_or(|last| last.distance(p) >= min_step) {
+        if trail
+            .0
+            .back()
+            .is_none_or(|last| last.distance(p) >= min_step)
+        {
             trail.0.push_back(p);
             if trail.0.len() > TRAIL_LEN {
                 trail.0.pop_front();
@@ -242,7 +261,11 @@ fn update_trails(world: Res<SandboxWorld>, mut trails: Query<(&Transform, &mut T
 fn draw_trails(mut gizmos: Gizmos, trails: Query<(&Transform, &Trail, &LineColor)>) {
     for (t, trail, color) in &trails {
         let n = trail.0.len().max(1) as f32;
-        let points = trail.0.iter().copied().chain(std::iter::once(t.translation));
+        let points = trail
+            .0
+            .iter()
+            .copied()
+            .chain(std::iter::once(t.translation));
         let colors = (0..=trail.0.len()).map(|i| color.0.with_alpha(0.1 + 0.8 * i as f32 / n));
         gizmos.linestrip_gradient(points.zip(colors));
     }
@@ -265,13 +288,30 @@ fn sandbox_ui(
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(date_from_days(clock.days_since_j2000).format("%Y-%m-%d").to_string()).monospace().size(18.0));
+                ui.label(
+                    egui::RichText::new(
+                        date_from_days(clock.days_since_j2000)
+                            .format("%Y-%m-%d")
+                            .to_string(),
+                    )
+                    .monospace()
+                    .size(18.0),
+                );
                 ui.separator();
-                let label = if clock.paused { "▶ Play" } else { "⏸ Pause" };
+                let label = if clock.paused {
+                    "▶ Play"
+                } else {
+                    "⏸ Pause"
+                };
                 if ui.button(label).clicked() {
                     clock.paused = !clock.paused;
                 }
-                ui.add(egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE).logarithmic(true).suffix(" days/s").fixed_decimals(1));
+                ui.add(
+                    egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
+                        .logarithmic(true)
+                        .suffix(" days/s")
+                        .fixed_decimals(1),
+                );
                 ui.separator();
                 ui.label(format!("{} bodies", world.bodies.len()));
             });
@@ -284,34 +324,37 @@ fn sandbox_ui(
         .default_open(true)
         .show(ctx, |ui| {
             let form = &mut state.form;
-            egui::Grid::new("new_body").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                ui.label("Name");
-                ui.text_edit_singleline(&mut form.name);
-                ui.end_row();
-                ui.label("Mass (kg)");
-                ui.text_edit_singleline(&mut form.mass_kg);
-                ui.end_row();
-                ui.label("Diameter (km)");
-                ui.text_edit_singleline(&mut form.diameter_km);
-                ui.end_row();
-                ui.label("Colour");
-                ui.color_edit_button_rgb(&mut form.color);
-                ui.end_row();
-                ui.label("Position (AU)");
-                ui.horizontal(|ui| {
-                    for v in &mut form.pos_au {
-                        ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
-                    }
+            egui::Grid::new("new_body")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Name");
+                    ui.text_edit_singleline(&mut form.name);
+                    ui.end_row();
+                    ui.label("Mass (kg)");
+                    ui.text_edit_singleline(&mut form.mass_kg);
+                    ui.end_row();
+                    ui.label("Diameter (km)");
+                    ui.text_edit_singleline(&mut form.diameter_km);
+                    ui.end_row();
+                    ui.label("Colour");
+                    ui.color_edit_button_rgb(&mut form.color);
+                    ui.end_row();
+                    ui.label("Position (AU)");
+                    ui.horizontal(|ui| {
+                        for v in &mut form.pos_au {
+                            ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Velocity (km/s)");
+                    ui.horizontal(|ui| {
+                        for v in &mut form.vel_kms {
+                            ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
+                        }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label("Velocity (km/s)");
-                ui.horizontal(|ui| {
-                    for v in &mut form.vel_kms {
-                        ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
-                    }
-                });
-                ui.end_row();
-            });
             ui.small("x, y, z with y pointing up out of the orbital plane");
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -319,14 +362,24 @@ fn sandbox_ui(
                     match validate_new_body(form) {
                         Ok((name, body, diameter_km)) => {
                             let [r, g, b] = form.color;
-                            add.write(AddBody { name, body, diameter_km, color: Color::srgb(r, g, b) });
+                            add.write(AddBody {
+                                name,
+                                body,
+                                diameter_km,
+                                color: Color::srgb(r, g, b),
+                            });
                             state.error = None;
                         }
                         Err(message) => state.error = Some(message),
                     }
                 }
-                let removable = selected.0.and_then(|e| world.index_of(e)).filter(|&i| i > 0);
-                if ui.add_enabled(removable.is_some(), egui::Button::new("Remove selected")).clicked()
+                let removable = selected
+                    .0
+                    .and_then(|e| world.index_of(e))
+                    .filter(|&i| i > 0);
+                if ui
+                    .add_enabled(removable.is_some(), egui::Button::new("Remove selected"))
+                    .clicked()
                     && let Some(i) = removable
                 {
                     commands.entity(world.entities[i]).despawn();
@@ -350,8 +403,14 @@ fn sandbox_ui(
             .resizable(false)
             .show(ctx, |ui| {
                 ui.label(format!("Mass: {:.3e} kg", body.mass));
-                ui.label(format!("Speed: {:.2} km/s", (body.vel - sun.vel).length() / 1000.0));
-                ui.label(format!("Distance from Sun: {:.3} AU", body.pos.distance(sun.pos) / AU_M));
+                ui.label(format!(
+                    "Speed: {:.2} km/s",
+                    (body.vel - sun.vel).length() / 1000.0
+                ));
+                ui.label(format!(
+                    "Distance from Sun: {:.3} AU",
+                    body.pos.distance(sun.pos) / AU_M
+                ));
             });
     }
     Ok(())
@@ -408,7 +467,12 @@ mod tests {
             .add_message::<AddBody>()
             .add_systems(Update, handle_add_body);
         let (name, body, diameter_km) = validate_new_body(&earth_like()).unwrap();
-        app.world_mut().write_message(AddBody { name, body, diameter_km, color: Color::WHITE });
+        app.world_mut().write_message(AddBody {
+            name,
+            body,
+            diameter_km,
+            color: Color::WHITE,
+        });
         app.update();
         let world = app.world().resource::<SandboxWorld>();
         assert_eq!(world.names, vec!["Nova".to_string()]);
@@ -430,7 +494,10 @@ mod tests {
         for (i, break_it) in cases.iter().enumerate() {
             let mut form = earth_like();
             break_it(&mut form);
-            assert!(validate_new_body(&form).is_err(), "case {i} should be rejected: {form:?}");
+            assert!(
+                validate_new_body(&form).is_err(),
+                "case {i} should be rejected: {form:?}"
+            );
         }
     }
 }

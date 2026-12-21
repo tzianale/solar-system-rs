@@ -8,7 +8,10 @@ pub struct MenuPlugin;
 
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(EguiPrimaryContextPass, menu_ui.run_if(in_state(AppState::Menu)));
+        app.add_systems(
+            EguiPrimaryContextPass,
+            menu_ui.run_if(in_state(AppState::Menu)),
+        );
     }
 }
 
@@ -29,10 +32,18 @@ fn menu_ui(
                 ui.heading("Solar System Simulator");
                 ui.add_space(16.0);
                 let size = egui::vec2(220.0, 36.0);
-                if ui.add_sized(size, egui::Button::new("Explorer")).on_hover_text("The real planets on any date").clicked() {
+                if ui
+                    .add_sized(size, egui::Button::new("Explorer"))
+                    .on_hover_text("The real planets on any date")
+                    .clicked()
+                {
                     next.set(AppState::Explorer);
                 }
-                if ui.add_sized(size, egui::Button::new("Sandbox")).on_hover_text("Real gravity; add your own bodies").clicked() {
+                if ui
+                    .add_sized(size, egui::Button::new("Sandbox"))
+                    .on_hover_text("Real gravity; add your own bodies")
+                    .clicked()
+                {
                     next.set(AppState::Sandbox);
                 }
                 if ui.add_sized(size, egui::Button::new("Quit")).clicked() {

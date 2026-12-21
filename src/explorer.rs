@@ -1,10 +1,12 @@
 //! Explorer mode: the real planets placed by date from JPL Keplerian elements.
 
 use crate::app::AppState;
-use crate::physics::kepler::{date_from_days, days_since_j2000, heliocentric_position, orbital_period_days};
+use crate::physics::kepler::{
+    date_from_days, days_since_j2000, heliocentric_position, orbital_period_days,
+};
 use crate::physics::planets::{KeplerElements, planet_table};
 use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
-use crate::scene::{LineColor, body_rotation, default_color, radius_km, spawn_body};
+use crate::scene::{BodySpawner, LineColor, body_rotation, default_color, radius_km};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use chrono::{NaiveDate, Utc};
@@ -41,7 +43,11 @@ pub fn parse_date(text: &str) -> Option<f64> {
 impl SimClock {
     /// Today (UTC) at 1 day per second, running.
     pub fn now() -> Self {
-        SimClock { days_since_j2000: days_since_j2000(Utc::now()), days_per_sec: MIN_RATE, paused: false }
+        SimClock {
+            days_since_j2000: days_since_j2000(Utc::now()),
+            days_per_sec: MIN_RATE,
+            paused: false,
+        }
     }
 }
 
@@ -67,7 +73,11 @@ struct DateInput {
 #[derive(Resource)]
 pub struct StartSpeed(pub f64);
 
-fn apply_start_speed(mut commands: Commands, speed: Option<Res<StartSpeed>>, mut clock: ResMut<SimClock>) {
+fn apply_start_speed(
+    mut commands: Commands,
+    speed: Option<Res<StartSpeed>>,
+    mut clock: ResMut<SimClock>,
+) {
     if let Some(speed) = speed {
         clock.days_per_sec = speed.0.clamp(MIN_RATE, MAX_RATE);
         commands.remove_resource::<StartSpeed>();
@@ -83,32 +93,40 @@ impl Plugin for ExplorerPlugin {
             .add_systems(OnEnter(AppState::Explorer), setup)
             .add_systems(
                 Update,
-                (tick_clock, place_planets, draw_orbits).chain().run_if(in_state(AppState::Explorer)),
+                (tick_clock, place_planets, draw_orbits)
+                    .chain()
+                    .run_if(in_state(AppState::Explorer)),
             )
-            .add_systems(Update, apply_start_speed.run_if(not(in_state(AppState::Menu))))
-            .add_systems(EguiPrimaryContextPass, time_bar.run_if(in_state(AppState::Explorer)));
+            .add_systems(
+                Update,
+                apply_start_speed.run_if(not(in_state(AppState::Menu))),
+            )
+            .add_systems(
+                EguiPrimaryContextPass,
+                time_bar.run_if(in_state(AppState::Explorer)),
+            );
     }
 }
 
-fn setup(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    assets: Res<AssetServer>,
-    mut date_input: ResMut<DateInput>,
-) {
-    commands.insert_resource(SimClock::now());
+fn setup(mut spawner: BodySpawner, mut date_input: ResMut<DateInput>) {
+    spawner.commands.insert_resource(SimClock::now());
     *date_input = DateInput::default();
 
-    let sun = spawn_body(&mut commands, &mut meshes, &mut materials, &assets, "Sun", SUN_RENDER_RADIUS, default_color("Sun"));
-    commands.entity(sun).insert(DespawnOnExit(AppState::Explorer));
+    let sun = spawner.spawn("Sun", SUN_RENDER_RADIUS, default_color("Sun"));
+    spawner
+        .commands
+        .entity(sun)
+        .insert(DespawnOnExit(AppState::Explorer));
 
     for (name, elements) in planet_table() {
         let radius = render_radius(radius_km(name).unwrap_or(3000.0));
-        let e = spawn_body(&mut commands, &mut meshes, &mut materials, &assets, name, radius, default_color(name));
-        commands.entity(e).insert((
+        let e = spawner.spawn(name, radius, default_color(name));
+        spawner.commands.entity(e).insert((
             KeplerBody(elements),
-            OrbitPath { points: Vec::new(), computed_at: f64::NAN },
+            OrbitPath {
+                points: Vec::new(),
+                computed_at: f64::NAN,
+            },
             DespawnOnExit(AppState::Explorer),
         ));
     }
@@ -122,7 +140,10 @@ fn to_world(au: crate::physics::DVec3) -> Vec3 {
     (au * AU_TO_WORLD).as_vec3()
 }
 
-fn place_planets(clock: Res<SimClock>, mut planets: Query<(&KeplerBody, &crate::scene::BodyMarker, &mut Transform)>) {
+fn place_planets(
+    clock: Res<SimClock>,
+    mut planets: Query<(&KeplerBody, &crate::scene::BodyMarker, &mut Transform)>,
+) {
     let d = clock.days_since_j2000;
     for (body, marker, mut transform) in &mut planets {
         transform.translation = to_world(heliocentric_position(body.0, d));
@@ -130,13 +151,22 @@ fn place_planets(clock: Res<SimClock>, mut planets: Query<(&KeplerBody, &crate::
     }
 }
 
-fn draw_orbits(clock: Res<SimClock>, mut gizmos: Gizmos, mut paths: Query<(&KeplerBody, &LineColor, &mut OrbitPath)>) {
+fn draw_orbits(
+    clock: Res<SimClock>,
+    mut gizmos: Gizmos,
+    mut paths: Query<(&KeplerBody, &LineColor, &mut OrbitPath)>,
+) {
     let d = clock.days_since_j2000;
     for (body, color, mut path) in &mut paths {
         if path.points.is_empty() || (d - path.computed_at).abs() > ORBIT_REFRESH_DAYS {
             let period = orbital_period_days(body.0.elements[0]);
             path.points = (0..=ORBIT_POINTS)
-                .map(|i| to_world(heliocentric_position(body.0, d + period * i as f64 / ORBIT_POINTS as f64)))
+                .map(|i| {
+                    to_world(heliocentric_position(
+                        body.0,
+                        d + period * i as f64 / ORBIT_POINTS as f64,
+                    ))
+                })
                 .collect();
             path.computed_at = d;
         }
@@ -144,7 +174,11 @@ fn draw_orbits(clock: Res<SimClock>, mut gizmos: Gizmos, mut paths: Query<(&Kepl
     }
 }
 
-fn time_bar(mut contexts: EguiContexts, mut clock: ResMut<SimClock>, mut input: ResMut<DateInput>) -> Result {
+fn time_bar(
+    mut contexts: EguiContexts,
+    mut clock: ResMut<SimClock>,
+    mut input: ResMut<DateInput>,
+) -> Result {
     let ctx = contexts.ctx_mut()?;
     let input = &mut *input;
     egui::Window::new("time")
@@ -153,9 +187,21 @@ fn time_bar(mut contexts: EguiContexts, mut clock: ResMut<SimClock>, mut input: 
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(date_from_days(clock.days_since_j2000).format("%Y-%m-%d").to_string()).monospace().size(18.0));
+                ui.label(
+                    egui::RichText::new(
+                        date_from_days(clock.days_since_j2000)
+                            .format("%Y-%m-%d")
+                            .to_string(),
+                    )
+                    .monospace()
+                    .size(18.0),
+                );
                 ui.separator();
-                let label = if clock.paused { "▶ Play" } else { "⏸ Pause" };
+                let label = if clock.paused {
+                    "▶ Play"
+                } else {
+                    "⏸ Pause"
+                };
                 if ui.button(label).clicked() {
                     clock.paused = !clock.paused;
                 }
@@ -171,7 +217,9 @@ fn time_bar(mut contexts: EguiContexts, mut clock: ResMut<SimClock>, mut input: 
                 ui.separator();
                 ui.label("Go to");
                 let invalid_before = input.invalid;
-                let mut edit = egui::TextEdit::singleline(&mut input.text).hint_text("YYYY-MM-DD").desired_width(96.0);
+                let mut edit = egui::TextEdit::singleline(&mut input.text)
+                    .hint_text("YYYY-MM-DD")
+                    .desired_width(96.0);
                 if invalid_before {
                     edit = edit.text_color(egui::Color32::from_rgb(255, 110, 110));
                 }
@@ -206,12 +254,19 @@ mod tests {
     }
 
     fn clock() -> SimClock {
-        SimClock { days_since_j2000: 100.0, days_per_sec: 10.0, paused: false }
+        SimClock {
+            days_since_j2000: 100.0,
+            days_per_sec: 10.0,
+            paused: false,
+        }
     }
 
     #[test]
     fn advance_respects_pause() {
-        let mut c = SimClock { paused: true, ..clock() };
+        let mut c = SimClock {
+            paused: true,
+            ..clock()
+        };
         advance(&mut c, 0.5);
         assert_eq!(c.days_since_j2000, 100.0);
     }

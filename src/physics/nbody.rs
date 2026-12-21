@@ -60,7 +60,10 @@ pub fn step(bodies: &mut [Body], dt: f64) {
 /// Kinetic plus (softened) potential energy, in joules.
 pub fn total_energy(bodies: &[Body]) -> f64 {
     let eps2 = SOFTENING_M * SOFTENING_M;
-    let mut e: f64 = bodies.iter().map(|b| 0.5 * b.mass * b.vel.length_squared()).sum();
+    let mut e: f64 = bodies
+        .iter()
+        .map(|b| 0.5 * b.mass * b.vel.length_squared())
+        .sum();
     for i in 0..bodies.len() {
         for j in (i + 1)..bodies.len() {
             let d = (bodies[j].pos.distance_squared(bodies[i].pos) + eps2).sqrt();
@@ -77,7 +80,14 @@ pub fn solar_system_initial(days_since_j2000: f64) -> Vec<(String, Body)> {
     use super::kepler::heliocentric_position;
     use super::planets::planet;
 
-    let mut out = vec![("Sun".to_string(), Body { pos: DVec3::ZERO, vel: DVec3::ZERO, mass: MASSES_KG[0].1 })];
+    let mut out = vec![(
+        "Sun".to_string(),
+        Body {
+            pos: DVec3::ZERO,
+            vel: DVec3::ZERO,
+            mass: MASSES_KG[0].1,
+        },
+    )];
     for &(name, mass) in &MASSES_KG[1..] {
         let el = planet(name).expect("every massed planet has elements");
         let pos = heliocentric_position(el, days_since_j2000) * AU_M;
@@ -102,8 +112,16 @@ mod tests {
     fn two_body_circular_orbit_stays_circular() {
         let v = (G * SUN_KG / AU_M).sqrt();
         let mut b = [
-            Body { pos: DVec3::ZERO, vel: DVec3::ZERO, mass: SUN_KG },
-            Body { pos: DVec3::new(AU_M, 0.0, 0.0), vel: DVec3::new(0.0, 0.0, -v), mass: 5.972e24 },
+            Body {
+                pos: DVec3::ZERO,
+                vel: DVec3::ZERO,
+                mass: SUN_KG,
+            },
+            Body {
+                pos: DVec3::new(AU_M, 0.0, 0.0),
+                vel: DVec3::new(0.0, 0.0, -v),
+                mass: 5.972e24,
+            },
         ];
         for _ in 0..(YEAR_S / 3600.0) as usize {
             step(&mut b, 3600.0);
@@ -114,7 +132,10 @@ mod tests {
 
     #[test]
     fn energy_conserved_solar_system() {
-        let mut b: Vec<Body> = solar_system_initial(0.0).into_iter().map(|(_, b)| b).collect();
+        let mut b: Vec<Body> = solar_system_initial(0.0)
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect();
         let e0 = total_energy(&b);
         for _ in 0..(10.0 * YEAR_S / 3600.0) as usize {
             step(&mut b, 3600.0);
@@ -127,8 +148,16 @@ mod tests {
     fn nbody_coincident_bodies_finite() {
         let p = DVec3::new(1e9, 0.0, 0.0);
         let mut b = [
-            Body { pos: p, vel: DVec3::ZERO, mass: 1e24 },
-            Body { pos: p, vel: DVec3::ZERO, mass: 1e24 },
+            Body {
+                pos: p,
+                vel: DVec3::ZERO,
+                mass: 1e24,
+            },
+            Body {
+                pos: p,
+                vel: DVec3::ZERO,
+                mass: 1e24,
+            },
         ];
         step(&mut b, 3600.0);
         assert!(b.iter().all(|x| x.pos.is_finite() && x.vel.is_finite()));

@@ -2,6 +2,7 @@
 
 use crate::camera::MainCamera;
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
 use bevy::light::Skybox;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::picking::events::PointerClick;
@@ -10,8 +11,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{TextureViewDescriptor, TextureViewDimension};
 
 /// Bodies that have a texture in `assets/textures`.
-const TEXTURED: [&str; 10] =
-    ["Sun", "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto"];
+const TEXTURED: [&str; 10] = [
+    "Sun", "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune", "Pluto",
+];
 
 /// Asset path of the surface texture for a named body, if one exists.
 pub fn texture_path(name: &str) -> Option<String> {
@@ -44,7 +46,11 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MeshPickingPlugin)
             .init_resource::<Selected>()
-            .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 250.0, ..default() })
+            .insert_resource(GlobalAmbientLight {
+                color: Color::WHITE,
+                brightness: 250.0,
+                ..default()
+            })
             .add_systems(Startup, load_skybox)
             .add_systems(Update, finish_skybox)
             .add_observer(select_on_click);
@@ -68,9 +74,32 @@ pub fn default_color(name: &str) -> Color {
     }
 }
 
-/// Spawn a body sphere at the origin; the caller's mode systems move it.
-/// The Sun gets an unlit emissive material and the scene's point light.
-pub fn spawn_body(
+/// Everything needed to spawn a body.
+#[derive(SystemParam)]
+pub struct BodySpawner<'w, 's> {
+    pub commands: Commands<'w, 's>,
+    pub meshes: ResMut<'w, Assets<Mesh>>,
+    pub materials: ResMut<'w, Assets<StandardMaterial>>,
+    pub assets: Res<'w, AssetServer>,
+}
+
+impl BodySpawner<'_, '_> {
+    /// Spawn a body sphere at the origin; the caller's mode systems move it.
+    /// The Sun gets an unlit emissive material and the scene's point light.
+    pub fn spawn(&mut self, name: &str, radius_world: f32, color: Color) -> Entity {
+        spawn_body(
+            &mut self.commands,
+            &mut self.meshes,
+            &mut self.materials,
+            &self.assets,
+            name,
+            radius_world,
+            color,
+        )
+    }
+}
+
+fn spawn_body(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
@@ -92,7 +121,11 @@ pub fn spawn_body(
         }
     } else {
         StandardMaterial {
-            base_color: if texture.is_some() { Color::WHITE } else { color },
+            base_color: if texture.is_some() {
+                Color::WHITE
+            } else {
+                color
+            },
             base_color_texture: texture,
             perceptual_roughness: 0.9,
             reflectance: 0.1,
@@ -100,7 +133,10 @@ pub fn spawn_body(
         }
     };
     let mut entity = commands.spawn((
-        BodyMarker { name: name.to_string(), radius: radius_world },
+        BodyMarker {
+            name: name.to_string(),
+            radius: radius_world,
+        },
         LineColor(color),
         Mesh3d(meshes.add(planet_mesh(radius_world))),
         MeshMaterial3d(materials.add(material)),
@@ -136,7 +172,10 @@ pub fn spawn_body(
 /// UV sphere with its poles on Y (north = +Y = top of the texture), as the planet
 /// textures and `body_rotation` expect. Bevy's own UV sphere has its poles on Z.
 pub fn planet_mesh(radius: f32) -> Mesh {
-    Sphere::new(radius).mesh().uv(64, 32).rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
+    Sphere::new(radius)
+        .mesh()
+        .uv(64, 32)
+        .rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
 }
 
 /// Flat annulus in the XZ plane with u running from the inner (0) to the outer (1) edge,
@@ -159,11 +198,14 @@ pub fn ring_mesh(inner: f32, outer: f32, segments: u32) -> Mesh {
         indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
     }
     let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 #[derive(Resource)]
@@ -173,7 +215,10 @@ struct SkyboxImage {
 }
 
 fn load_skybox(mut commands: Commands, assets: Res<AssetServer>) {
-    commands.insert_resource(SkyboxImage { handle: assets.load("skybox/stars_cubemap.png"), ready: false });
+    commands.insert_resource(SkyboxImage {
+        handle: assets.load("skybox/stars_cubemap.png"),
+        ready: false,
+    });
 }
 
 /// The six faces are stacked vertically in one PNG; reinterpret it as a cube map once loaded.
@@ -186,7 +231,9 @@ fn finish_skybox(
     if sky.ready {
         return;
     }
-    let Some(mut image) = images.get_mut(&sky.handle) else { return };
+    let Some(mut image) = images.get_mut(&sky.handle) else {
+        return;
+    };
     if image.texture_descriptor.array_layer_count() == 1 {
         let layers = image.height() / image.width();
         if image.reinterpret_stacked_2d_as_array(layers).is_err() {
@@ -194,15 +241,25 @@ fn finish_skybox(
             sky.ready = true;
             return;
         }
-        image.texture_view_descriptor =
-            Some(TextureViewDescriptor { dimension: Some(TextureViewDimension::Cube), ..default() });
+        image.texture_view_descriptor = Some(TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::Cube),
+            ..default()
+        });
     }
-    commands.entity(*camera).insert(Skybox { image: Some(sky.handle.clone()), brightness: 400.0, ..default() });
+    commands.entity(*camera).insert(Skybox {
+        image: Some(sky.handle.clone()),
+        brightness: 400.0,
+        ..default()
+    });
     sky.ready = true;
 }
 
 /// Quick left-click on a body selects it (longer presses are camera drags).
-fn select_on_click(click: On<PointerClick>, bodies: Query<(), With<BodyMarker>>, mut selected: ResMut<Selected>) {
+fn select_on_click(
+    click: On<PointerClick>,
+    bodies: Query<(), With<BodyMarker>>,
+    mut selected: ResMut<Selected>,
+) {
     if click.button == PointerButton::Primary
         && click.duration.as_secs_f32() < 0.3
         && bodies.contains(click.entity)
@@ -237,9 +294,12 @@ pub fn radius_km(name: &str) -> Option<f64> {
 
 /// Axial tilt then spin about the body's own axis, at the given simulation date.
 pub fn body_rotation(name: &str, days_since_j2000: f64) -> Quat {
-    let Some(&(_, _, hours, tilt)) = facts(name) else { return Quat::IDENTITY };
+    let Some(&(_, _, hours, tilt)) = facts(name) else {
+        return Quat::IDENTITY;
+    };
     let turns = (days_since_j2000 * 24.0 / hours).rem_euclid(1.0);
-    Quat::from_rotation_z(tilt.to_radians()) * Quat::from_rotation_y((turns * std::f64::consts::TAU) as f32)
+    Quat::from_rotation_z(tilt.to_radians())
+        * Quat::from_rotation_y((turns * std::f64::consts::TAU) as f32)
 }
 
 #[cfg(test)]
@@ -271,7 +331,13 @@ mod tests {
             entity,
             pointer: Pointer::new(
                 PointerId::Mouse,
-                Location { target: NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::ZERO },
+                Location {
+                    target: NormalizedRenderTarget::None {
+                        width: 1,
+                        height: 1,
+                    },
+                    position: Vec2::ZERO,
+                },
             ),
             button: PointerButton::Primary,
             hit: HitData::new(Entity::PLACEHOLDER, 1.0, None, None),
@@ -282,8 +348,16 @@ mod tests {
 
     fn click_app() -> (App, Entity) {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).init_resource::<Selected>().add_observer(select_on_click);
-        let body = app.world_mut().spawn(BodyMarker { name: "Mars".into(), radius: 1.0 }).id();
+        app.add_plugins(MinimalPlugins)
+            .init_resource::<Selected>()
+            .add_observer(select_on_click);
+        let body = app
+            .world_mut()
+            .spawn(BodyMarker {
+                name: "Mars".into(),
+                radius: 1.0,
+            })
+            .id();
         (app, body)
     }
 
@@ -305,11 +379,20 @@ mod tests {
     fn planet_mesh_north_pole_is_up() {
         use bevy::mesh::VertexAttributeValues;
         let mesh = planet_mesh(1.0);
-        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
-        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!() };
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!()
+        };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0)
+        else {
+            panic!()
+        };
         for (p, t) in pos.iter().zip(uv) {
             if t[1] == 0.0 {
-                assert!((p[1] - 1.0).abs() < 1e-5, "top texture row should sit at +Y, got {p:?}");
+                assert!(
+                    (p[1] - 1.0).abs() < 1e-5,
+                    "top texture row should sit at +Y, got {p:?}"
+                );
             }
         }
     }
@@ -323,9 +406,18 @@ mod tests {
 
     #[test]
     fn texture_path_for_names() {
-        assert_eq!(texture_path("Venus").as_deref(), Some("textures/2k_venus_surface.jpg"));
-        assert_eq!(texture_path("Earth").as_deref(), Some("textures/2k_earth_daymap.jpg"));
-        assert_eq!(texture_path("Jupiter").as_deref(), Some("textures/2k_jupiter.jpg"));
+        assert_eq!(
+            texture_path("Venus").as_deref(),
+            Some("textures/2k_venus_surface.jpg")
+        );
+        assert_eq!(
+            texture_path("Earth").as_deref(),
+            Some("textures/2k_earth_daymap.jpg")
+        );
+        assert_eq!(
+            texture_path("Jupiter").as_deref(),
+            Some("textures/2k_jupiter.jpg")
+        );
         assert_eq!(texture_path("Sun").as_deref(), Some("textures/2k_sun.jpg"));
         assert_eq!(texture_path("Custom"), None);
     }

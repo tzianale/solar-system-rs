@@ -21,8 +21,14 @@ impl Plugin for CameraPlugin {
             .add_systems(OnEnter(AppState::Menu), reset_view)
             .add_systems(OnEnter(AppState::Explorer), reset_view)
             .add_systems(OnEnter(AppState::Sandbox), reset_view)
-            .add_systems(Update, (select_by_key, apply_start_focus).run_if(not(in_state(AppState::Menu))))
-            .add_systems(PostUpdate, follow_selected.before(TransformSystems::Propagate));
+            .add_systems(
+                Update,
+                (select_by_key, apply_start_focus).run_if(not(in_state(AppState::Menu))),
+            )
+            .add_systems(
+                PostUpdate,
+                follow_selected.before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -30,7 +36,11 @@ fn spawn_main_camera(mut commands: Commands) {
     commands.spawn((
         MainCamera,
         Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection { near: 0.05, far: 200_000.0, ..default() }),
+        Projection::Perspective(PerspectiveProjection {
+            near: 0.05,
+            far: 200_000.0,
+            ..default()
+        }),
         Transform::from_xyz(0.0, 400.0, 800.0).looking_at(Vec3::ZERO, Vec3::Y),
         PanOrbitCamera {
             radius: Some(OVERVIEW_RADIUS),
@@ -44,7 +54,10 @@ fn spawn_main_camera(mut commands: Commands) {
     ));
 }
 
-fn reset_view(mut selected: ResMut<Selected>, mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>) {
+fn reset_view(
+    mut selected: ResMut<Selected>,
+    mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
+) {
     selected.0 = None;
     cam.target_focus = Vec3::ZERO;
     cam.target_radius = OVERVIEW_RADIUS;
@@ -108,7 +121,10 @@ fn select_by_key(
     mut selected: ResMut<Selected>,
     mut egui: bevy_egui::EguiContexts,
 ) {
-    if egui.ctx_mut().is_ok_and(|ctx| ctx.egui_wants_keyboard_input()) {
+    if egui
+        .ctx_mut()
+        .is_ok_and(|ctx| ctx.egui_wants_keyboard_input())
+    {
         return;
     }
     for (key, name) in KEY_BODIES {
@@ -132,7 +148,10 @@ fn apply_start_focus(
     mut selected: ResMut<Selected>,
 ) {
     let Some(focus) = focus else { return };
-    if let Some((e, _)) = bodies.iter().find(|(_, b)| b.name.eq_ignore_ascii_case(&focus.0)) {
+    if let Some((e, _)) = bodies
+        .iter()
+        .find(|(_, b)| b.name.eq_ignore_ascii_case(&focus.0))
+    {
         info!("start focus: {}", focus.0);
         selected.0 = Some(e);
         commands.remove_resource::<StartFocus>();

@@ -46,6 +46,7 @@ pub fn build_app() -> App {
             crate::scene::ScenePlugin,
             crate::explorer::ExplorerPlugin,
             crate::sandbox::SandboxPlugin,
+            crate::ui::InfoPanelPlugin,
         ));
     app
 }
@@ -71,7 +72,9 @@ mod tests {
     fn menu_to_explorer_transition() {
         let mut app = test_app();
         assert_eq!(state(&app), AppState::Menu);
-        app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Explorer);
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Explorer);
         app.update();
         app.update();
         assert_eq!(state(&app), AppState::Explorer);
@@ -80,9 +83,13 @@ mod tests {
     #[test]
     fn escape_returns_to_menu() {
         let mut app = test_app();
-        app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::Sandbox);
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Sandbox);
         app.update();
-        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Escape);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
         app.update();
         app.update();
         assert_eq!(state(&app), AppState::Menu);
