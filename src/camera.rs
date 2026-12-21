@@ -64,6 +64,13 @@ fn reset_view(
     cam.target_pitch = 0.45;
 }
 
+/// Whether the gliding camera is close enough to lock onto the body: within its frame, or
+/// so close relative to the current view that snapping is invisible (a small body moving
+/// fast can keep the smoothed focus from ever getting within its own tiny frame).
+pub fn should_lock(focus_distance: f32, frame: f32, cam_radius: f32) -> bool {
+    focus_distance < frame || focus_distance < cam_radius * 0.02
+}
+
 /// Keep the camera focused on the selected body; zoom in when the selection changes.
 /// Glides to the body first, then locks on so fast-moving planets don't trail.
 fn follow_selected(
@@ -98,7 +105,13 @@ fn follow_selected(
         cam.target_radius = frame;
     }
     // Glide until close, then lock on so fast-moving bodies don't trail.
-    if !*locked && cam.focus.distance(pos) < frame {
+    if !*locked
+        && should_lock(
+            cam.focus.distance(pos),
+            frame,
+            cam.radius.unwrap_or(f32::MAX),
+        )
+    {
         *locked = true;
     }
     cam.target_focus = pos;
@@ -167,6 +180,27 @@ fn apply_start_focus(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn locks_on_a_small_moving_body_while_zooming_in() {
+        // Real-size Earth at 1 day/s: frame 0.034, the smoothed focus trails by about 0.063.
+        let (frame, lag) = (0.034, 0.063);
+        // The camera zooms from 900 down to the frame (0.034), so it passes 4.0 on the way.
+        assert!(
+            should_lock(lag, frame, 4.0),
+            "zoomed in: the lag is negligible, lock on"
+        );
+    }
+
+    #[test]
+    fn far_away_target_does_not_lock() {
+        assert!(!should_lock(100.0, 16.0, 900.0));
+        assert!(
+            should_lock(10.0, 16.0, 900.0),
+            "within the frame locks as before"
+        );
+    }
+
     use super::*;
     use crate::app::TextInputFocused;
 
