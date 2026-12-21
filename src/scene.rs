@@ -64,7 +64,9 @@ impl Plugin for ScenePlugin {
             .init_resource::<crate::scale::WorldOrigin>()
             .add_systems(Update, (apply_size_mode, shadows_follow_size_mode))
             // One shadow map covers the whole system: make it fine enough for moons.
-            .insert_resource(bevy::light::PointLightShadowMap { size: 4096 })
+            .insert_resource(bevy::light::PointLightShadowMap {
+                size: SHADOW_MAP_SIZE,
+            })
             .insert_resource(GlobalAmbientLight {
                 color: Color::WHITE,
                 brightness: 250.0,
@@ -304,6 +306,9 @@ pub fn tidal_rotation(name: &str, to_parent: Vec3) -> Quat {
 pub fn axial_tilt(name: &str) -> Quat {
     facts(name).map_or(Quat::IDENTITY, |f| Quat::from_rotation_z(f.3.to_radians()))
 }
+
+/// Width of each face of the Sun's shadow cube map, in texels.
+pub const SHADOW_MAP_SIZE: usize = 2048;
 
 /// Shadows (eclipses, ring shadows) in Enlarged mode only: at true size bodies are far
 /// smaller than one texel of the Sun's shadow map.
@@ -642,6 +647,13 @@ mod tests {
                 .shadow_maps_enabled,
             "bodies are far below a shadow texel at true size"
         );
+    }
+
+    #[test]
+    fn shadow_map_fits_modest_gpus() {
+        // Six depth faces, 4 bytes per texel, always allocated.
+        let bytes = 6 * SHADOW_MAP_SIZE * SHADOW_MAP_SIZE * 4;
+        assert!(bytes <= 100 << 20, "{} MiB of video memory", bytes >> 20);
     }
 
     #[test]
