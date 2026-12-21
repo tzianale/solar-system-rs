@@ -1,0 +1,37 @@
+# menu -> Explorer
+2 click 800 430
+4 shot target/e2e/d1_explorer.png
+# click the Sun
+5 click 800 450
+7.5 shot target/e2e/d2_sun_clicked.png
+# Go to date
+8 click 1040 870
+8.5 type 1990-01-01
+8.8 key Enter
+# drag speed slider to the right end
+9.5 click 842 870
+11 shot target/e2e/d3_date_speed.png
+# bad date
+12 click 1040 870
+12.3 key Backspace 12
+12.6 type garbage
+12.9 key Enter
+13.5 shot target/e2e/d4_bad_date.png
+# Esc to menu, then Sandbox
+14.5 key Escape
+15.5 shot target/e2e/d5_menu.png
+16 click 800 469
+18 shot target/e2e/d6_sandbox.png
+# bad mass
+18.5 click 228 87
+18.8 key Backspace 12
+19.1 type abc
+19.6 click 50 225
+20.2 shot target/e2e/d7_bad_mass.png
+# good mass, add
+20.8 click 228 87
+21.1 key Backspace 12
+21.4 type 1.9e27
+21.9 click 50 225
+23 shot target/e2e/d8_added.png
+24 quit

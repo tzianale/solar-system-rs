@@ -1,0 +1,5 @@
+2 click 800 430
+4 click 800 450
+7 click 748 146
+10 shot target/e2e/d10_click_earth.png
+10.5 quit

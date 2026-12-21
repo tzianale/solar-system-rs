@@ -19,7 +19,8 @@ Run it through `cargo` (or from this folder with `BEVY_ASSET_ROOT` pointing here
 folder is found.
 
 Optional flags: `--explorer` / `--sandbox` (skip the menu), `--focus Mars` (start following a body),
-`--speed 30` (days per second), `--screenshot out.png` (save a screenshot after ~6 s and quit).
+`--speed 30` (days per second), `--screenshot out.png` (save a screenshot after ~6 s and quit),
+`--drive script.txt` (replay scripted clicks and keys, see `src/drive.rs`).
 
 This build turns off Bevy's audio and gamepad features, so it needs no ALSA or udev headers.
 

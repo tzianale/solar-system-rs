@@ -27,6 +27,15 @@ fn main() {
     {
         app.insert_resource(solar_system::explorer::StartSpeed(n));
     }
+    // `--drive SCRIPT` replays scripted input (see src/drive.rs).
+    if let Some(i) = args.iter().position(|a| a == "--drive")
+        && let Some(path) = args.get(i + 1)
+    {
+        let text = std::fs::read_to_string(path).expect("read drive script");
+        let script = solar_system::drive::DriveScript::parse(&text).expect("valid drive script");
+        app.insert_resource(script)
+            .add_systems(PreUpdate, solar_system::drive::run_script);
+    }
     // `--screenshot PATH` saves a screenshot after a few seconds, then quits.
     if let Some(i) = args.iter().position(|a| a == "--screenshot")
         && let Some(path) = args.get(i + 1)
