@@ -17,6 +17,7 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(PanOrbitCameraPlugin)
+            .init_resource::<AppliedOrigin>()
             .add_systems(Startup, spawn_main_camera)
             .add_systems(OnEnter(AppState::Menu), reset_view)
             .add_systems(OnEnter(AppState::Explorer), reset_view)
@@ -67,11 +68,20 @@ fn spawn_main_camera(mut commands: Commands) {
     ));
 }
 
+/// The origin the camera was last shifted for (reset together with the view).
+#[derive(Resource, Default)]
+pub struct AppliedOrigin(bevy::math::DVec3);
+
 fn reset_view(
     mut selected: ResMut<Selected>,
     mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
+    mut origin: ResMut<crate::scale::WorldOrigin>,
+    mut applied: ResMut<AppliedOrigin>,
 ) {
     selected.0 = None;
+    // Start every mode centred on the Sun, not on whatever was followed last time.
+    origin.0 = bevy::math::DVec3::ZERO;
+    applied.0 = bevy::math::DVec3::ZERO;
     cam.target_focus = Vec3::ZERO;
     cam.target_radius = OVERVIEW_RADIUS;
     cam.target_pitch = 0.45;
@@ -80,11 +90,11 @@ fn reset_view(
 /// When the drawn origin moves, move the camera's focus with it, so the view stays put.
 fn shift_camera_with_origin(
     origin: Res<crate::scale::WorldOrigin>,
-    mut last: Local<bevy::math::DVec3>,
+    mut last: ResMut<AppliedOrigin>,
     mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
 ) {
-    let delta = (origin.0 - *last).as_vec3();
-    *last = origin.0;
+    let delta = (origin.0 - last.0).as_vec3();
+    last.0 = origin.0;
     if delta != Vec3::ZERO {
         cam.focus -= delta;
         cam.target_focus -= delta;
@@ -210,6 +220,31 @@ fn apply_start_focus(
 mod tests {
 
     #[test]
+    fn reentering_a_mode_starts_at_the_sun_not_the_old_selection() {
+        use crate::scale::WorldOrigin;
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::math::DVec3;
+        let mut app = App::new();
+        app.init_resource::<WorldOrigin>()
+            .init_resource::<AppliedOrigin>()
+            .init_resource::<Selected>()
+            .add_systems(Update, shift_camera_with_origin);
+        app.world_mut()
+            .spawn((MainCamera, PanOrbitCamera::default()));
+        // Left the mode while following Neptune: the origin is still out there.
+        let neptune = DVec3::new(3000.0, 0.0, -200.0);
+        app.world_mut().resource_mut::<WorldOrigin>().0 = neptune;
+        app.update();
+        // Enter a mode again: the view resets, nothing is selected.
+        app.world_mut().run_system_once(reset_view).unwrap();
+        app.update();
+        let mut q = app.world_mut().query::<&PanOrbitCamera>();
+        let cam = q.single(app.world()).unwrap();
+        assert_eq!(cam.target_focus, Vec3::ZERO, "overview centred on the Sun");
+        assert_eq!(app.world().resource::<WorldOrigin>().0, DVec3::ZERO);
+    }
+
+    #[test]
     fn camera_has_bloom() {
         use bevy::ecs::system::RunSystemOnce;
         let mut app = App::new();
@@ -232,6 +267,7 @@ mod tests {
         use bevy::math::DVec3;
         let mut app = App::new();
         app.init_resource::<WorldOrigin>()
+            .init_resource::<AppliedOrigin>()
             .add_systems(Update, shift_camera_with_origin);
         let cam = app
             .world_mut()
