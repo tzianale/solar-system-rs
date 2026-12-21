@@ -120,14 +120,10 @@ pub struct SandboxWorld {
     pub parents: Vec<Option<Entity>>,
     /// True radius of each body, km.
     pub radii_km: Vec<f64>,
-    /// The flyable spaceship, if launched (not part of `bodies`: it pulls on nothing).
-    pub ship: Option<crate::ship::Ship>,
-    /// What became of the last ship, if it was destroyed.
-    pub wreck: Option<String>,
 }
 
 impl SandboxWorld {
-    pub fn index_of(&self, entity: Entity) -> Option<usize> {
+    fn index_of(&self, entity: Entity) -> Option<usize> {
         self.entities.iter().position(|&e| e == entity)
     }
 
@@ -263,30 +259,14 @@ impl Plugin for SandboxPlugin {
             .add_systems(OnEnter(AppState::Sandbox), (setup, reset_form))
             .add_systems(
                 OnExit(AppState::Sandbox),
-                |mut world: ResMut<SandboxWorld>, mut flight: ResMut<crate::flight::Flight>| {
-                    *world = SandboxWorld::default();
-                    flight.cockpit = false;
-                },
+                |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default(),
             )
             .add_message::<AddBody>()
-            .add_message::<crate::flight::ShipCommand>()
-            .init_resource::<crate::flight::Flight>()
-            // Always, so leaving the cockpit (or Sandbox) hands the camera back.
-            .add_systems(
-                PostUpdate,
-                crate::flight::cockpit_camera
-                    .after(bevy_panorbit_camera::PanOrbitCameraSystemSet)
-                    .before(bevy::transform::TransformSystems::Propagate),
-            )
             .add_message::<SaveLoad>()
             .init_resource::<SavePath>()
             .add_systems(
                 Update,
                 (
-                    crate::flight::handle_ship_commands,
-                    crate::flight::sync_ship_entity,
-                    crate::flight::toggle_cockpit,
-                    crate::flight::steer,
                     handle_add_body,
                     handle_save_load,
                     simulate,
@@ -294,24 +274,15 @@ impl Plugin for SandboxPlugin {
                     sync_free_moons,
                     update_origin,
                     place_bodies,
-                    crate::flight::place_ship,
                     update_trails,
                     draw_trails,
-                    crate::flight::refresh_prediction,
-                    crate::flight::draw_prediction,
                 )
                     .chain()
                     .run_if(in_state(AppState::Sandbox)),
             )
             .add_systems(
                 EguiPrimaryContextPass,
-                (
-                    sandbox_time_bar,
-                    sandbox_ui,
-                    crate::flight::ship_panel,
-                    crate::flight::cockpit_hud,
-                )
-                    .run_if(in_state(AppState::Sandbox)),
+                (sandbox_time_bar, sandbox_ui).run_if(in_state(AppState::Sandbox)),
             );
     }
 }
@@ -322,7 +293,7 @@ fn world_f64(pos_m: DVec3) -> DVec3 {
 }
 
 /// Drawn position: world units relative to the origin.
-pub fn to_world(pos_m: DVec3, origin: &WorldOrigin) -> Vec3 {
+fn to_world(pos_m: DVec3, origin: &WorldOrigin) -> Vec3 {
     (world_f64(pos_m) - origin.0).as_vec3()
 }
 
@@ -561,106 +532,6 @@ pub fn advance_with_contacts(bodies: &mut [Body], radii_m: &[f64], sim_secs: f64
     sign * done
 }
 
-/// Like `advance_with_contacts`, carrying an optional spaceship along in the same steps.
-pub fn advance_with_ship(
-    bodies: &mut [Body],
-    radii_m: &[f64],
-    ship: Option<&mut crate::ship::Ship>,
-    sim_secs: f64,
-) -> f64 {
-    let Some(ship) = ship.filter(|s| s.crashed_into.is_none()) else {
-        return advance_with_contacts(bodies, radii_m, sim_secs);
-    };
-    let (sign, total) = (sim_secs.signum(), sim_secs.abs());
-    let mut done = 0.0;
-    let mut steps = 0;
-    let mut before = bodies.to_vec();
-    // The ship takes small steps near planets: allow more of them than the bodies need.
-    while done < total && steps < 8 * MAX_STEPS_PER_FRAME {
-        let dt = (total - done)
-            .min(max_stable_dt(bodies))
-            .min(crate::ship::ship_dt(ship, bodies));
-        before.copy_from_slice(bodies);
-        step(bodies, sign * dt);
-        crate::ship::step_ship(ship, &before, bodies, radii_m, sign * dt);
-        done += dt;
-        steps += 1;
-        if ship.crashed_into.is_some() || first_contact(bodies, radii_m).is_some() {
-            break;
-        }
-    }
-    sign * done
-}
-
-/// Where the ship will coast, sampled as offsets from body `around` (so an orbit draws as
-/// a closed loop around it), for `horizon_s` seconds or `max_steps` steps.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Prediction {
-    pub around: usize,
-    pub points: Vec<DVec3>,
-    pub crashed: bool,
-}
-
-pub fn predict_path(
-    bodies: &[Body],
-    radii_m: &[f64],
-    ship: &crate::ship::Ship,
-    around: usize,
-    horizon_s: f64,
-    samples: usize,
-    max_steps: usize,
-) -> Prediction {
-    let mut bodies = bodies.to_vec();
-    let mut before = bodies.clone();
-    let mut ship = ship.clone();
-    ship.throttle = 0.0;
-    let rel = |ship: &crate::ship::Ship, bodies: &[Body]| ship.pos - bodies[around].pos;
-    let mut points = vec![rel(&ship, &bodies)];
-    let every = horizon_s / samples.max(1) as f64;
-    let (mut t, mut next, mut steps) = (0.0, every, 0);
-    while t < horizon_s && steps < max_steps && around < bodies.len() {
-        let dt = (next - t)
-            .min(max_stable_dt(&bodies))
-            .min(crate::ship::ship_dt(&ship, &bodies));
-        before.copy_from_slice(&bodies);
-        step(&mut bodies, dt);
-        crate::ship::step_ship(&mut ship, &before, &bodies, radii_m, dt);
-        t += dt;
-        steps += 1;
-        if ship.crashed_into.is_some() {
-            points.push(rel(&ship, &bodies));
-            return Prediction {
-                around,
-                points,
-                crashed: true,
-            };
-        }
-        if t >= next - 1e-9 * every {
-            points.push(rel(&ship, &bodies));
-            next += every;
-        }
-    }
-    Prediction {
-        around,
-        points,
-        crashed: false,
-    }
-}
-
-/// A crashed ship is destroyed: note what it hit and how fast.
-pub fn settle_crash(world: &mut SandboxWorld) {
-    let Some(ship) = &world.ship else { return };
-    let Some(i) = ship.crashed_into.filter(|&i| i < world.bodies.len()) else {
-        return;
-    };
-    let speed = (ship.vel - world.bodies[i].vel).length() / 1000.0;
-    world.wreck = Some(format!(
-        "Crashed into {} at {speed:.2} km/s",
-        world.names[i]
-    ));
-    world.ship = None;
-}
-
 /// The first pair of bodies whose surfaces touch, if any (no radii means no contacts).
 fn first_contact(bodies: &[Body], radii_m: &[f64]) -> Option<(usize, usize)> {
     if radii_m.len() != bodies.len() {
@@ -823,9 +694,7 @@ fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<Sand
     advance(&mut clock, time.delta_secs_f64());
     let wanted = (clock.days_since_j2000 - before) * 86_400.0;
     let radii_m = world.radii_m();
-    let w = &mut *world;
-    let done = advance_with_ship(&mut w.bodies, &radii_m, w.ship.as_mut(), wanted);
-    settle_crash(w);
+    let done = advance_with_contacts(&mut world.bodies, &radii_m, wanted);
     // If the step budget ran out, keep the shown date honest.
     clock.days_since_j2000 -= (wanted - done) / 86_400.0;
 }
@@ -837,8 +706,6 @@ fn update_origin(
     mut origin: ResMut<WorldOrigin>,
     belt: Option<ResMut<crate::belt::BeltCenter>>,
     lights: Query<&ChildOf, With<PointLight>>,
-    ships: Query<(), With<crate::flight::ShipModel>>,
-    flight: Option<Res<crate::flight::Flight>>,
 ) {
     // The belt circles whatever carries the Sun's light.
     if let Some(mut belt) = belt {
@@ -847,21 +714,6 @@ fn update_origin(
             .find_map(|c| world.index_of(c.parent()))
             .map(|i| world_f64(world.bodies[i].pos));
         belt.set_if_neq(crate::belt::BeltCenter(star));
-    }
-    // Following the ship: centre on the planet it is near (it is drawn like a moon of it),
-    // or on the ship itself out in interplanetary space.
-    let cockpit = flight.is_some_and(|f| f.cockpit);
-    let following = selected.0.is_some_and(|e| ships.contains(e));
-    if let Some(ship) = world.ship.as_ref().filter(|_| cockpit || following)
-        && let Some((i, around_star)) = crate::flight::local_body(&world, ship)
-    {
-        let at = if around_star {
-            ship.pos
-        } else {
-            world.bodies[world.parent_index(i).unwrap_or(i)].pos
-        };
-        origin.set_if_neq(WorldOrigin(world_f64(at)));
-        return;
     }
     let anchor = selected
         .0
@@ -931,12 +783,7 @@ fn draw_trails(
     mut gizmos: Gizmos,
     origin: Res<WorldOrigin>,
     trails: Query<(&Transform, &Trail, &LineColor)>,
-    flight: Option<Res<crate::flight::Flight>>,
 ) {
-    // From the cockpit, trails cut across the view as straight lines; they are for watching.
-    if flight.is_some_and(|f| f.cockpit) {
-        return;
-    }
     for (t, trail, color) in &trails {
         let n = trail.0.len().max(1) as f32;
         let points = trail
@@ -1583,128 +1430,6 @@ mod tests {
         let holder = app.world().get::<BodyMarker>(lights[0]).unwrap();
         assert_eq!(holder.name, "Jupiter");
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    fn system_with_ship() -> (Vec<Body>, Vec<f64>, crate::ship::Ship) {
-        let sys = solar_system_with_moons(0.0);
-        let bodies: Vec<Body> = sys.iter().map(|b| b.body).collect();
-        let radii: Vec<f64> = sys
-            .iter()
-            .map(|b| radius_km(&b.name).unwrap() * 1000.0)
-            .collect();
-        let earth = sys.iter().position(|b| b.name == "Earth").unwrap();
-        let ship = crate::ship::launch(&bodies, earth, 6378.0, crate::ship::ENGINES[0]);
-        (bodies, radii, ship)
-    }
-
-    #[test]
-    fn ship_stays_in_earth_orbit_for_a_day_in_the_full_system() {
-        let (mut bodies, radii, mut ship) = system_with_ship();
-        let earth = 3;
-        let r0 = ship.pos.distance(bodies[earth].pos);
-        for _ in 0..24 {
-            let done = advance_with_ship(&mut bodies, &radii, Some(&mut ship), 3600.0);
-            assert_eq!(done, 3600.0);
-        }
-        assert!(ship.crashed_into.is_none());
-        let r = ship.pos.distance(bodies[earth].pos);
-        assert!((r - r0).abs() / r0 < 0.01, "orbit radius {r0} -> {r}");
-    }
-
-    #[test]
-    fn the_ship_does_not_move_the_planets() {
-        let (mut with, radii, mut ship) = system_with_ship();
-        let mut without = with.clone();
-        // Far out, the ship doesn't shorten the steps, so any difference would be its pull.
-        ship.pos = DVec3::new(0.0, 0.0, 1.0e3 * crate::physics::nbody::AU_M);
-        for _ in 0..10 {
-            advance_with_ship(&mut with, &radii, Some(&mut ship), 3600.0);
-            advance_with_ship(&mut without, &radii, None, 3600.0);
-        }
-        assert_eq!(with, without);
-    }
-
-    #[test]
-    fn time_runs_backwards_with_a_ship_too() {
-        let (mut bodies, radii, mut ship) = system_with_ship();
-        let start = ship.pos - bodies[3].pos;
-        advance_with_ship(&mut bodies, &radii, Some(&mut ship), 7200.0);
-        advance_with_ship(&mut bodies, &radii, Some(&mut ship), -7200.0);
-        let back = ship.pos - bodies[3].pos;
-        assert!(
-            start.distance(back) < 100.0,
-            "{} m off",
-            start.distance(back)
-        );
-    }
-
-    #[test]
-    fn a_crash_stops_the_step_there() {
-        let (mut bodies, radii, mut ship) = system_with_ship();
-        ship.vel = bodies[3].vel; // dropped from orbit height with no sideways speed
-        let done = advance_with_ship(&mut bodies, &radii, Some(&mut ship), 86_400.0);
-        assert_eq!(ship.crashed_into, Some(3));
-        assert!(done < 3600.0, "stopped at impact, {done} s in");
-    }
-
-    #[test]
-    fn predicted_parking_orbit_closes_on_itself() {
-        let (bodies, radii, ship) = system_with_ship();
-        let earth = 3;
-        let r = ship.pos.distance(bodies[earth].pos);
-        let period = 2.0
-            * std::f64::consts::PI
-            * (r.powi(3) / (crate::physics::nbody::G * bodies[earth].mass)).sqrt();
-        let p = predict_path(&bodies, &radii, &ship, earth, period, 200, 100_000);
-        assert!(!p.crashed);
-        assert_eq!(p.points.len(), 201, "start plus one point per sample");
-        let (first, last) = (p.points[0], *p.points.last().unwrap());
-        assert!(
-            first.distance(last) / r < 0.01,
-            "loop closes: {} m apart",
-            first.distance(last)
-        );
-        // Halfway round it is on the far side of Earth.
-        assert!(p.points[100].dot(first) < -0.9 * r * r);
-    }
-
-    #[test]
-    fn predicted_fall_ends_in_a_crash() {
-        let (bodies, radii, mut ship) = system_with_ship();
-        ship.vel = bodies[3].vel;
-        let p = predict_path(&bodies, &radii, &ship, 3, 86_400.0, 200, 100_000);
-        assert!(p.crashed);
-        let end = p.points.last().unwrap().length();
-        assert!(end < 6378.0e3 + 50.0e3, "ends at the surface, {end} m");
-    }
-
-    #[test]
-    fn prediction_respects_the_step_budget() {
-        let (bodies, radii, ship) = system_with_ship();
-        let p = predict_path(&bodies, &radii, &ship, 3, 365.0 * 86_400.0, 200, 50);
-        assert!(
-            p.points.len() < 200,
-            "stopped early: {} points",
-            p.points.len()
-        );
-    }
-
-    #[test]
-    fn a_crash_destroys_the_ship_and_says_what_it_hit() {
-        let (bodies, radii, mut ship) = system_with_ship();
-        let mut world = SandboxWorld::default();
-        for (i, b) in bodies.iter().enumerate() {
-            let name = solar_system_with_moons(0.0)[i].name.clone();
-            world.push(name, *b, Entity::PLACEHOLDER, None, radii[i] / 1000.0);
-        }
-        ship.vel = bodies[3].vel;
-        world.ship = Some(ship);
-        let w = &mut world;
-        advance_with_ship(&mut w.bodies, &radii, w.ship.as_mut(), 86_400.0);
-        settle_crash(&mut world);
-        assert!(world.ship.is_none());
-        let wreck = world.wreck.unwrap();
-        assert!(wreck.contains("Earth") && wreck.contains("km/s"), "{wreck}");
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {

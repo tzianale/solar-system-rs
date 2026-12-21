@@ -15,8 +15,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use chrono::{NaiveDate, Utc};
 
 /// Slowest and fastest simulation speeds, in days per real second.
-/// Slowest time rate: real time (1 second per second), for flying the ship.
-pub const MIN_RATE: f64 = 1.0 / 86_400.0;
+pub const MIN_RATE: f64 = 1.0;
 pub const MAX_RATE: f64 = 365.25;
 /// Points in each closed orbit line.
 const ORBIT_POINTS: usize = 360;
@@ -62,40 +61,12 @@ pub fn parse_date(text: &str) -> Option<f64> {
     Some(days_since_j2000(when.and_utc()))
 }
 
-/// A time rate for people: "1 s/s", "10 min/s", "6.0 h/s", "1.0 days/s".
-pub fn format_rate(days_per_sec: f64) -> String {
-    let secs = days_per_sec * 86_400.0;
-    if secs < 60.0 {
-        format!("{secs:.0} s/s")
-    } else if secs < 3600.0 {
-        format!("{:.0} min/s", secs / 60.0)
-    } else if secs < 86_400.0 {
-        format!("{:.1} h/s", secs / 3600.0)
-    } else {
-        format!("{days_per_sec:.1} days/s")
-    }
-}
-
-/// Read back what `format_rate` shows (a bare number is days per second).
-pub fn parse_rate(text: &str) -> Option<f64> {
-    let mut parts = text.split_whitespace();
-    let value: f64 = parts.next()?.parse().ok()?;
-    let days = match parts.next() {
-        None | Some("days/s") | Some("d/s") => value,
-        Some("h/s") => value / 24.0,
-        Some("min/s") => value / 1440.0,
-        Some("s/s") => value / 86_400.0,
-        Some(_) => return None,
-    };
-    (days > 0.0 && parts.next().is_none()).then_some(days)
-}
-
 impl SimClock {
     /// Today (UTC) at 1 day per second, running.
     pub fn now() -> Self {
         SimClock {
             days_since_j2000: days_since_j2000(Utc::now()),
-            days_per_sec: 1.0,
+            days_per_sec: MIN_RATE,
             paused: false,
             reverse: false,
         }
@@ -317,8 +288,8 @@ pub fn playback_controls(ui: &mut egui::Ui, clock: &mut SimClock) {
     ui.add(
         egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
             .logarithmic(true)
-            .custom_formatter(|v, _| format_rate(v))
-            .custom_parser(parse_rate),
+            .suffix(" days/s")
+            .fixed_decimals(1),
     );
 }
 
@@ -644,23 +615,6 @@ mod tests {
         assert!(in_valid_range(365_000.0));
         assert!(!in_valid_range(400_000.0));
         assert!(!in_valid_range(-2_000_000.0));
-    }
-
-    #[test]
-    fn rates_read_naturally_and_round_trip() {
-        assert_eq!(format_rate(MIN_RATE), "1 s/s");
-        assert_eq!(format_rate(60.0 / 86_400.0), "1 min/s");
-        assert_eq!(format_rate(600.0 / 86_400.0), "10 min/s");
-        assert_eq!(format_rate(1.0 / 4.0), "6.0 h/s");
-        assert_eq!(format_rate(1.0), "1.0 days/s");
-        assert_eq!(format_rate(MAX_RATE), "365.2 days/s");
-        for rate in [MIN_RATE, 60.0 / 86_400.0, 0.25, 1.0, 30.0] {
-            let back = parse_rate(&format_rate(rate)).unwrap();
-            assert!((back - rate).abs() / rate < 1e-9, "{rate} -> {back}");
-        }
-        assert_eq!(parse_rate("2"), Some(2.0));
-        assert_eq!(parse_rate("fast"), None);
-        const { assert!(MIN_RATE * 86_400.0 == 1.0, "slowest is real time") };
     }
 
     #[test]

@@ -72,13 +72,6 @@ fn spawn_main_camera(mut commands: Commands) {
 #[derive(Resource, Default)]
 pub struct AppliedOrigin(bevy::math::DVec3);
 
-/// How far the camera sits from a followed thing that is not a body, per size mode.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct CameraFrame {
-    pub enlarged: f32,
-    pub true_size: f32,
-}
-
 fn reset_view(
     mut selected: ResMut<Selected>,
     mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
@@ -120,7 +113,7 @@ pub fn should_lock(focus_distance: f32, frame: f32, cam_radius: f32) -> bool {
 /// Glides to the body first, then locks on so fast-moving planets don't trail.
 fn follow_selected(
     mut selected: ResMut<Selected>,
-    bodies: Query<(&Transform, Option<&BodyMarker>, Option<&CameraFrame>)>,
+    bodies: Query<(&Transform, &BodyMarker)>,
     mut cam: Single<&mut PanOrbitCamera, With<MainCamera>>,
     mut last: Local<Option<Entity>>,
     mut locked: Local<bool>,
@@ -134,25 +127,14 @@ fn follow_selected(
     if !cam.initialized {
         return;
     }
-    let frame = match bodies.get(entity) {
-        Ok((_, _, Some(f))) => match *mode {
-            crate::scale::SizeMode::Enlarged => f.enlarged,
-            crate::scale::SizeMode::True => f.true_size,
-        },
-        Ok((_, Some(body), None)) => {
-            let is_sun = body.builtin && body.name == "Sun";
-            // Size from the mode directly: the body's own radius may update later this frame.
-            crate::scale::display_radius(body.radius_km, is_sun, *mode) * 8.0
-        }
-        _ => {
-            selected.0 = None;
-            return;
-        }
+    let Ok((transform, body)) = bodies.get(entity) else {
+        selected.0 = None;
+        return;
     };
-    let pos = bodies
-        .get(entity)
-        .map(|(t, _, _)| t.translation)
-        .unwrap_or_default();
+    let pos = transform.translation;
+    let is_sun = body.builtin && body.name == "Sun";
+    // Size from the mode directly: the body's own radius may update later this frame.
+    let frame = crate::scale::display_radius(body.radius_km, is_sun, *mode) * 8.0;
     if *last != Some(entity) {
         *last = Some(entity);
         *locked = false;

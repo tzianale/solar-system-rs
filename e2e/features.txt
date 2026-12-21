@@ -39,18 +39,4 @@
 32.42 key Space
 32.6 orbit 180 0
 36 shot target/e2e/f8_eclipse.png
-# Sandbox: launch the ship, roll Earth under the nose, burn, then look from outside
-37 key Escape
-38 click 800 469
-40 click 52 814
-41 key KeyR
-42 hold KeyE
-43.96 release KeyE
-44.1 hold KeyW
-44.8 release KeyW
-46 shot target/e2e/f9_cockpit.png
-46.5 key KeyR
-47 key KeyZ
-49 key KeyC
-52 shot target/e2e/f10_ship_outside.png
-52.5 quit
+36.5 quit
