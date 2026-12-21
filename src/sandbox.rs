@@ -32,6 +32,12 @@ pub struct NewBodyForm {
     pub vel_kms: [String; 3],
 }
 
+/// Largest mass a new body may have (about 50 000 Suns).
+pub const MAX_MASS_KG: f64 = 1e35;
+/// Farthest a new body may start from the origin.
+pub const MAX_DISTANCE_AU: f64 = 1e5;
+const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
+
 /// Check the form; on success return (name, body in SI units, diameter in km).
 pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), String> {
     fn number(label: &str, text: &str) -> Result<f64, String> {
@@ -48,6 +54,9 @@ pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), Stri
     if mass <= 0.0 {
         return Err("Mass must be greater than zero".into());
     }
+    if mass > MAX_MASS_KG {
+        return Err(format!("Mass must be at most {MAX_MASS_KG:e} kg"));
+    }
     let diameter = number("Diameter", &form.diameter_km)?;
     if diameter <= 0.0 {
         return Err("Diameter must be greater than zero".into());
@@ -59,15 +68,16 @@ pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), Stri
         pos[i] = number(&format!("Position {}", axis[i]), &form.pos_au[i])? * AU_M;
         vel[i] = number(&format!("Velocity {}", axis[i]), &form.vel_kms[i])? * 1000.0;
     }
-    Ok((
-        name.to_string(),
-        Body {
-            pos: DVec3::from_array(pos),
-            vel: DVec3::from_array(vel),
-            mass,
-        },
-        diameter,
-    ))
+    let (pos, vel) = (DVec3::from_array(pos), DVec3::from_array(vel));
+    if !pos.is_finite() || pos.length() > MAX_DISTANCE_AU * AU_M {
+        return Err(format!(
+            "Position must be within {MAX_DISTANCE_AU} AU of the origin"
+        ));
+    }
+    if !vel.is_finite() || vel.length() >= LIGHT_SPEED_M_S {
+        return Err("Speed must be below the speed of light (299 792 km/s)".into());
+    }
+    Ok((name.to_string(), Body { pos, vel, mass }, diameter))
 }
 
 impl Default for NewBodyForm {
@@ -483,13 +493,18 @@ mod tests {
 
     #[test]
     fn validate_new_body_rejects() {
-        let cases: [fn(&mut NewBodyForm); 6] = [
+        let cases: [fn(&mut NewBodyForm); 10] = [
             |f| f.name = "  ".into(),
             |f| f.mass_kg = "0".into(),
             |f| f.diameter_km = "-1".into(),
             |f| f.mass_kg = "abc".into(),
             |f| f.pos_au[1] = "".into(),
             |f| f.vel_kms[2] = "inf".into(),
+            // Finite as typed, but overflow (or go faster than light) once converted to SI.
+            |f| f.pos_au[0] = "1e300".into(),
+            |f| f.vel_kms[0] = "1e306".into(),
+            |f| f.vel_kms[1] = "300000".into(),
+            |f| f.mass_kg = "1e300".into(),
         ];
         for (i, break_it) in cases.iter().enumerate() {
             let mut form = earth_like();

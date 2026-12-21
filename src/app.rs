@@ -10,20 +10,36 @@ pub enum AppState {
     Sandbox,
 }
 
+/// True while a text field has keyboard focus, so shortcuts stay out of the way.
+#[derive(Resource, Default, Debug)]
+pub struct TextInputFocused(pub bool);
+
 /// Registers `AppState` and the Esc-to-menu shortcut.
 pub struct AppStatePlugin;
 
 impl Plugin for AppStatePlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>()
+            .init_resource::<TextInputFocused>()
             .add_systems(Update, escape_to_menu.run_if(not(in_state(AppState::Menu))));
     }
 }
 
-fn escape_to_menu(keys: Res<ButtonInput<KeyCode>>, mut next: ResMut<NextState<AppState>>) {
-    if keys.just_pressed(KeyCode::Escape) {
+fn escape_to_menu(
+    keys: Res<ButtonInput<KeyCode>>,
+    typing: Res<TextInputFocused>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    if keys.just_pressed(KeyCode::Escape) && !typing.0 {
         next.set(AppState::Menu);
     }
+}
+
+fn track_text_focus(
+    egui: Res<bevy_egui::input::EguiWantsInput>,
+    mut typing: ResMut<TextInputFocused>,
+) {
+    typing.0 = egui.wants_any_keyboard_input();
 }
 
 /// The full windowed application.
@@ -39,6 +55,10 @@ pub fn build_app() -> App {
             ..default()
         }))
         .add_plugins(bevy_egui::EguiPlugin::default())
+        .add_systems(
+            PreUpdate,
+            track_text_focus.after(bevy_egui::EguiPreUpdateSet::ProcessInput),
+        )
         .add_plugins((
             AppStatePlugin,
             crate::menu::MenuPlugin,
@@ -78,6 +98,22 @@ mod tests {
         app.update();
         app.update();
         assert_eq!(state(&app), AppState::Explorer);
+    }
+
+    #[test]
+    fn escape_ignored_while_typing() {
+        let mut app = test_app();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::Sandbox);
+        app.update();
+        app.world_mut().resource_mut::<TextInputFocused>().0 = true;
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        app.update();
+        assert_eq!(state(&app), AppState::Sandbox);
     }
 
     #[test]
