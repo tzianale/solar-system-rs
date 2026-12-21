@@ -5,10 +5,15 @@ edition = "2024"
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [
-    # The "3d" + "ui" defaults minus audio (needs ALSA headers) and gamepads (needs udev headers).
-    "default_app", "3d_bevy_render", "scene", "picking", "mesh_picking",
-    "std", "bevy_winit", "default_font", "multi_threaded", "x11", "wayland",
-    "jpeg", "png", "bevy_state", "bevy_gizmos",
+    # Only what the app uses: 3D rendering (PBR, gizmos, bloom), picking, windows and
+    # JPEG/PNG. Left out: audio and gamepads (they need ALSA/udev headers), glTF models,
+    # animation, morph targets, SMAA and Bevy's own text (all UI text is egui).
+    "default_app", "std", "multi_threaded", "bevy_winit", "x11", "wayland",
+    "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_post_process",
+    "bevy_anti_alias", "bevy_gizmos", "bevy_gizmos_render", "bevy_camera", "bevy_color",
+    "bevy_image", "bevy_mesh", "bevy_shader", "bevy_material", "bevy_window", "hdr",
+    "tonemapping_luts", "ktx2", "zstd_rust", "jpeg", "png",
+    "picking", "mesh_picking", "bevy_state",
 ] }
 bevy_egui = "0.43.2"
 bevy_panorbit_camera = { version = "0.36.0", features = ["bevy_egui"] }
@@ -25,5 +30,5 @@ opt-level = 3
 
 [profile.release]
 strip = true
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1

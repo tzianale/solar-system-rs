@@ -28,7 +28,7 @@ cargo run --release
 ```
 
 All images are compiled into the binary, so `target/release/solar-system` can be copied anywhere
-and run on its own (about 100 MB).
+and run on its own (about 73 MB).
 
 Optional flags: `--explorer` / `--sandbox` (skip the menu), `--focus Mars` (start following a body),
 `--speed 30` (days per second), `--screenshot out.png` (save a screenshot after ~6 s and quit),
