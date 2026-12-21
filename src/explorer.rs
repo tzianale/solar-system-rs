@@ -1,0 +1,213 @@
+//! Explorer mode: the real planets placed by date from JPL Keplerian elements.
+
+use crate::app::AppState;
+use crate::physics::kepler::{date_from_days, days_since_j2000, heliocentric_position, orbital_period_days};
+use crate::physics::planets::{KeplerElements, planet_table};
+use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
+use crate::scene::{LineColor, body_rotation, default_color, radius_km, spawn_body};
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use chrono::{NaiveDate, Utc};
+
+/// Slowest and fastest simulation speeds, in days per real second.
+pub const MIN_RATE: f64 = 1.0;
+pub const MAX_RATE: f64 = 365.25;
+/// Points in each closed orbit line.
+const ORBIT_POINTS: usize = 360;
+/// Orbit lines are rebuilt when the date has moved this far (elements drift slowly).
+const ORBIT_REFRESH_DAYS: f64 = 3652.5;
+
+/// Simulation date and speed, shared by Explorer and Sandbox.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct SimClock {
+    pub days_since_j2000: f64,
+    pub days_per_sec: f64,
+    pub paused: bool,
+}
+
+/// Move the clock forward by `dt_secs` of real time.
+pub fn advance(clock: &mut SimClock, dt_secs: f64) {
+    if !clock.paused {
+        clock.days_since_j2000 += clock.days_per_sec * dt_secs;
+    }
+}
+
+/// Parse a `YYYY-MM-DD` date (midnight UTC) into days since J2000.
+pub fn parse_date(text: &str) -> Option<f64> {
+    let date = NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()?;
+    Some(days_since_j2000(date.and_hms_opt(0, 0, 0)?.and_utc()))
+}
+
+impl SimClock {
+    /// Today (UTC) at 1 day per second, running.
+    pub fn now() -> Self {
+        SimClock { days_since_j2000: days_since_j2000(Utc::now()), days_per_sec: MIN_RATE, paused: false }
+    }
+}
+
+/// A planet whose position comes from its Keplerian elements.
+#[derive(Component)]
+struct KeplerBody(&'static KeplerElements);
+
+/// Cached closed orbit line in world coordinates.
+#[derive(Component, Default)]
+struct OrbitPath {
+    points: Vec<Vec3>,
+    computed_at: f64,
+}
+
+/// Text in the "Go to date" box, and whether the last attempt failed.
+#[derive(Resource, Default)]
+struct DateInput {
+    text: String,
+    invalid: bool,
+}
+
+pub struct ExplorerPlugin;
+
+impl Plugin for ExplorerPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(SimClock::now())
+            .init_resource::<DateInput>()
+            .add_systems(OnEnter(AppState::Explorer), setup)
+            .add_systems(
+                Update,
+                (tick_clock, place_planets, draw_orbits).chain().run_if(in_state(AppState::Explorer)),
+            )
+            .add_systems(EguiPrimaryContextPass, time_bar.run_if(in_state(AppState::Explorer)));
+    }
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
+    mut date_input: ResMut<DateInput>,
+) {
+    commands.insert_resource(SimClock::now());
+    *date_input = DateInput::default();
+
+    let sun = spawn_body(&mut commands, &mut meshes, &mut materials, &assets, "Sun", SUN_RENDER_RADIUS, default_color("Sun"));
+    commands.entity(sun).insert(DespawnOnExit(AppState::Explorer));
+
+    for (name, elements) in planet_table() {
+        let radius = render_radius(radius_km(name).unwrap_or(3000.0));
+        let e = spawn_body(&mut commands, &mut meshes, &mut materials, &assets, name, radius, default_color(name));
+        commands.entity(e).insert((
+            KeplerBody(elements),
+            OrbitPath { points: Vec::new(), computed_at: f64::NAN },
+            DespawnOnExit(AppState::Explorer),
+        ));
+    }
+}
+
+fn tick_clock(time: Res<Time>, mut clock: ResMut<SimClock>) {
+    advance(&mut clock, time.delta_secs_f64());
+}
+
+fn to_world(au: crate::physics::DVec3) -> Vec3 {
+    (au * AU_TO_WORLD).as_vec3()
+}
+
+fn place_planets(clock: Res<SimClock>, mut planets: Query<(&KeplerBody, &crate::scene::BodyMarker, &mut Transform)>) {
+    let d = clock.days_since_j2000;
+    for (body, marker, mut transform) in &mut planets {
+        transform.translation = to_world(heliocentric_position(body.0, d));
+        transform.rotation = body_rotation(&marker.name, d);
+    }
+}
+
+fn draw_orbits(clock: Res<SimClock>, mut gizmos: Gizmos, mut paths: Query<(&KeplerBody, &LineColor, &mut OrbitPath)>) {
+    let d = clock.days_since_j2000;
+    for (body, color, mut path) in &mut paths {
+        if path.points.is_empty() || (d - path.computed_at).abs() > ORBIT_REFRESH_DAYS {
+            let period = orbital_period_days(body.0.elements[0]);
+            path.points = (0..=ORBIT_POINTS)
+                .map(|i| to_world(heliocentric_position(body.0, d + period * i as f64 / ORBIT_POINTS as f64)))
+                .collect();
+            path.computed_at = d;
+        }
+        gizmos.linestrip(path.points.iter().copied(), color.0.with_alpha(0.6));
+    }
+}
+
+fn time_bar(mut contexts: EguiContexts, mut clock: ResMut<SimClock>, mut input: ResMut<DateInput>) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    let input = &mut *input;
+    egui::Window::new("time")
+        .title_bar(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(date_from_days(clock.days_since_j2000).format("%Y-%m-%d").to_string()).monospace().size(18.0));
+                ui.separator();
+                let label = if clock.paused { "▶ Play" } else { "⏸ Pause" };
+                if ui.button(label).clicked() {
+                    clock.paused = !clock.paused;
+                }
+                ui.add(
+                    egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
+                        .logarithmic(true)
+                        .suffix(" days/s")
+                        .fixed_decimals(1),
+                );
+                if ui.button("Today").clicked() {
+                    clock.days_since_j2000 = days_since_j2000(Utc::now());
+                }
+                ui.separator();
+                ui.label("Go to");
+                let invalid_before = input.invalid;
+                let mut edit = egui::TextEdit::singleline(&mut input.text).hint_text("YYYY-MM-DD").desired_width(96.0);
+                if invalid_before {
+                    edit = edit.text_color(egui::Color32::from_rgb(255, 110, 110));
+                }
+                let response = ui.add(edit);
+                if response.changed() {
+                    input.invalid = false;
+                }
+                if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    match parse_date(&input.text) {
+                        Some(d) => clock.days_since_j2000 = d,
+                        None => input.invalid = true,
+                    }
+                }
+                if input.invalid {
+                    ui.colored_label(egui::Color32::from_rgb(255, 110, 110), "Use YYYY-MM-DD");
+                }
+            });
+        });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_date_valid_and_invalid() {
+        assert_eq!(parse_date("2000-01-02"), Some(0.5));
+        assert_eq!(parse_date(" 2000-01-02 "), Some(0.5));
+        assert_eq!(parse_date("2000-13-01"), None);
+        assert_eq!(parse_date("tomorrow"), None);
+    }
+
+    fn clock() -> SimClock {
+        SimClock { days_since_j2000: 100.0, days_per_sec: 10.0, paused: false }
+    }
+
+    #[test]
+    fn advance_respects_pause() {
+        let mut c = SimClock { paused: true, ..clock() };
+        advance(&mut c, 0.5);
+        assert_eq!(c.days_since_j2000, 100.0);
+    }
+
+    #[test]
+    fn advance_scales_by_rate() {
+        let mut c = clock();
+        advance(&mut c, 0.5);
+        assert_eq!(c.days_since_j2000, 105.0);
+    }
+}

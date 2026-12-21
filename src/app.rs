@@ -44,6 +44,7 @@ pub fn build_app() -> App {
             crate::menu::MenuPlugin,
             crate::camera::CameraPlugin,
             crate::scene::ScenePlugin,
+            crate::explorer::ExplorerPlugin,
         ));
     app
 }

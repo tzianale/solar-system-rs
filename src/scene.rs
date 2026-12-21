@@ -44,7 +44,7 @@ impl Plugin for ScenePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MeshPickingPlugin)
             .init_resource::<Selected>()
-            .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 60.0, ..default() })
+            .insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 250.0, ..default() })
             .add_systems(Startup, load_skybox)
             .add_systems(Update, finish_skybox)
             .add_observer(select_on_click);
@@ -108,7 +108,7 @@ pub fn spawn_body(
     ));
     if is_sun {
         entity.with_child(PointLight {
-            intensity: 1.0e10,
+            intensity: 1.5e9,
             range: 1.0e6,
             radius: radius_world,
             shadow_maps_enabled: false,
@@ -205,9 +205,102 @@ fn select_on_click(click: On<PointerClick>, bodies: Query<(), With<BodyMarker>>,
     }
 }
 
+/// (name, equatorial radius km, sidereal rotation hours, axial tilt deg).
+/// Tilts above 90° encode retrograde spin, so the hours are all positive.
+const BODY_FACTS: [(&str, f64, f64, f32); 10] = [
+    ("Sun", 696_000.0, 609.12, 7.25),
+    ("Mercury", 2440.0, 1407.6, 0.03),
+    ("Venus", 6052.0, 5832.5, 177.4),
+    ("Earth", 6378.0, 23.934, 23.44),
+    ("Mars", 3396.0, 24.62, 25.19),
+    ("Jupiter", 71492.0, 9.925, 3.13),
+    ("Saturn", 60268.0, 10.656, 26.73),
+    ("Uranus", 25559.0, 17.24, 97.77),
+    ("Neptune", 24764.0, 16.11, 28.32),
+    ("Pluto", 1188.0, 153.3, 122.53),
+];
+
+fn facts(name: &str) -> Option<&'static (&'static str, f64, f64, f32)> {
+    BODY_FACTS.iter().find(|f| f.0 == name)
+}
+
+/// Equatorial radius in km of the Sun and planets.
+pub fn radius_km(name: &str) -> Option<f64> {
+    facts(name).map(|f| f.1)
+}
+
+/// Axial tilt then spin about the body's own axis, at the given simulation date.
+pub fn body_rotation(name: &str, days_since_j2000: f64) -> Quat {
+    let Some(&(_, _, hours, tilt)) = facts(name) else { return Quat::IDENTITY };
+    let turns = (days_since_j2000 * 24.0 / hours).rem_euclid(1.0);
+    Quat::from_rotation_z(tilt.to_radians()) * Quat::from_rotation_y((turns * std::f64::consts::TAU) as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earth_spin_repeats_each_sidereal_day() {
+        let a = body_rotation("Earth", 10.0);
+        let b = body_rotation("Earth", 10.0 + 23.934 / 24.0);
+        assert!(a.angle_between(b) < 1e-3, "angle {}", a.angle_between(b));
+        let half = body_rotation("Earth", 10.0 + 0.5 * 23.934 / 24.0);
+        assert!(a.angle_between(half) > 3.0);
+    }
+
+    #[test]
+    fn earth_axis_tilted_23_degrees() {
+        let axis = body_rotation("Earth", 0.0) * Vec3::Y;
+        let tilt = axis.angle_between(Vec3::Y).to_degrees();
+        assert!((tilt - 23.44).abs() < 0.01, "tilt {tilt}");
+    }
+
+    fn click(entity: Entity, secs: f32) -> PointerClick {
+        use bevy::camera::NormalizedRenderTarget;
+        use bevy::picking::backend::HitData;
+        use bevy::picking::events::Pointer;
+        use bevy::picking::pointer::{Location, PointerId};
+        PointerClick {
+            entity,
+            pointer: Pointer::new(
+                PointerId::Mouse,
+                Location { target: NormalizedRenderTarget::None { width: 1, height: 1 }, position: Vec2::ZERO },
+            ),
+            button: PointerButton::Primary,
+            hit: HitData::new(Entity::PLACEHOLDER, 1.0, None, None),
+            duration: std::time::Duration::from_secs_f32(secs),
+            count: 1,
+        }
+    }
+
+    fn click_app() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).init_resource::<Selected>().add_observer(select_on_click);
+        let body = app.world_mut().spawn(BodyMarker { name: "Mars".into(), radius: 1.0 }).id();
+        (app, body)
+    }
+
+    #[test]
+    fn quick_click_selects_body() {
+        let (mut app, body) = click_app();
+        app.world_mut().trigger(click(body, 0.1));
+        assert_eq!(app.world().resource::<Selected>().0, Some(body));
+    }
+
+    #[test]
+    fn long_press_is_a_drag_not_a_selection() {
+        let (mut app, body) = click_app();
+        app.world_mut().trigger(click(body, 0.8));
+        assert_eq!(app.world().resource::<Selected>().0, None);
+    }
+
+    #[test]
+    fn known_radii() {
+        assert_eq!(radius_km("Earth"), Some(6378.0));
+        assert_eq!(radius_km("Jupiter"), Some(71492.0));
+        assert_eq!(radius_km("Custom"), None);
+    }
 
     #[test]
     fn texture_path_for_names() {

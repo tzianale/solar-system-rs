@@ -67,6 +67,13 @@ pub fn days_since_j2000(date: DateTime<Utc>) -> f64 {
     (secs as f64 + date.timestamp_subsec_nanos() as f64 * 1e-9) / 86_400.0
 }
 
+/// Inverse of [`days_since_j2000`].
+/// Out-of-range values (beyond ±262 000 years) clamp to J2000.
+pub fn date_from_days(days_since_j2000: f64) -> DateTime<Utc> {
+    let secs = (days_since_j2000 * 86_400.0).round() as i64 + J2000_UNIX_SECS;
+    DateTime::from_timestamp(secs, 0).unwrap_or(DateTime::from_timestamp(J2000_UNIX_SECS, 0).unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,6 +130,12 @@ mod tests {
         let t1 = Utc.with_ymd_and_hms(2000, 1, 2, 12, 0, 0).unwrap();
         assert_eq!(days_since_j2000(t0), 0.0);
         assert_eq!(days_since_j2000(t1), 1.0);
+    }
+
+    #[test]
+    fn date_round_trip() {
+        let t = Utc.with_ymd_and_hms(2026, 12, 21, 6, 30, 0).unwrap();
+        assert_eq!(date_from_days(days_since_j2000(t)), t);
     }
 
     #[test]

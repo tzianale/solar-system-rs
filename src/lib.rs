@@ -5,3 +5,4 @@ pub mod app;
 pub mod menu;
 pub mod scene;
 pub mod camera;
+pub mod explorer;
