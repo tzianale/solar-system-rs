@@ -15,8 +15,8 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
 cargo run --release
 ```
 
-Run it through `cargo` (or from this folder with `BEVY_ASSET_ROOT` pointing here) so the `assets/`
-folder is found.
+All images are compiled into the binary, so `target/release/solar-system` can be copied anywhere
+and run on its own (about 100 MB).
 
 Optional flags: `--explorer` / `--sandbox` (skip the menu), `--focus Mars` (start following a body),
 `--speed 30` (days per second), `--screenshot out.png` (save a screenshot after ~6 s and quit),
@@ -53,6 +53,7 @@ click selection.
 
 ## Credits
 
-- Planet textures: [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0.
+- Planet and Moon textures: [Solar System Scope](https://www.solarsystemscope.com/textures/), CC BY 4.0.
+- Other moon surfaces (Io, Europa, Ganymede, Callisto, Titan, Phobos, Deimos): procedurally generated, stylised.
 - Orbital elements: E. M. Standish, JPL, "Keplerian Elements for Approximate Positions of the Major Planets".
 - Star skybox and planet texts: carried over from the original Unity project (Team-42, ZHAW).

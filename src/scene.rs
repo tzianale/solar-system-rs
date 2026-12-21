@@ -133,7 +133,7 @@ fn spawn_body(
     radius_world: f32,
     color: Color,
 ) -> Entity {
-    let texture: Option<Handle<Image>> = texture_path(name).map(|p| assets.load(p));
+    let texture: Option<Handle<Image>> = texture_path(name).map(|p| assets.load(crate::bundle::asset(&p)));
     let is_sun = name == "Sun";
     let material = if is_sun {
         StandardMaterial {
@@ -179,7 +179,7 @@ fn spawn_body(
     }
     if name == "Saturn" {
         let ring = materials.add(StandardMaterial {
-            base_color_texture: Some(assets.load("textures/2k_saturn_ring_alpha.png")),
+            base_color_texture: Some(assets.load(crate::bundle::asset("textures/2k_saturn_ring_alpha.png"))),
             alpha_mode: AlphaMode::Blend,
             cull_mode: None,
             double_sided: true,
@@ -242,7 +242,7 @@ struct SkyboxImage {
 
 fn load_skybox(mut commands: Commands, assets: Res<AssetServer>) {
     commands.insert_resource(SkyboxImage {
-        handle: assets.load("skybox/stars_cubemap.png"),
+        handle: assets.load(crate::bundle::asset("skybox/stars_cubemap.png")),
         ready: false,
     });
 }

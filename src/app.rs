@@ -54,6 +54,7 @@ pub fn build_app() -> App {
             }),
             ..default()
         }))
+        .add_plugins(crate::bundle::BundledAssetsPlugin)
         .add_plugins(bevy_egui::EguiPlugin::default())
         .add_systems(
             PreUpdate,

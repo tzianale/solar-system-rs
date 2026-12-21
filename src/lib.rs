@@ -9,3 +9,4 @@ pub mod sandbox;
 pub mod scale;
 pub mod scene;
 pub mod ui;
+pub mod bundle;
