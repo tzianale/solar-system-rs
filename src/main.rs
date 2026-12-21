@@ -1,3 +1,4 @@
+use bevy::prelude::*;
 use solar_system::app::{AppState, build_app};
 
 fn main() {
@@ -9,7 +10,7 @@ fn main() {
         _ => None,
     });
     if let Some(state) = start {
-        app.insert_state(state);
+        app.world_mut().resource_mut::<NextState<AppState>>().set(state);
     }
     app.run();
 }
