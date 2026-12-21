@@ -302,11 +302,14 @@ fn to_world_f64(au: crate::physics::DVec3) -> crate::physics::DVec3 {
     au * AU_TO_WORLD
 }
 
+/// Bodies without an orbit of their own (the Sun).
+type FixedBodies = (Without<KeplerBody>, Without<MoonOf>);
+
 fn place_planets(
     clock: Res<SimClock>,
     origin: Res<WorldOrigin>,
     mut planets: Query<(&KeplerBody, &BodyMarker, &mut Transform)>,
-    mut sun: Query<(&BodyMarker, &mut Transform), (Without<KeplerBody>, Without<MoonOf>)>,
+    mut sun: Query<(&BodyMarker, &mut Transform), FixedBodies>,
 ) {
     let d = clock.days_since_j2000;
     // The Sun sits at the true origin, so it is drawn at minus the re-centring offset.
