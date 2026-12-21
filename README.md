@@ -2,7 +2,7 @@
 
 The solar system at its real positions for any date, and a sandbox with real Newtonian gravity.
 Written in Rust with [Bevy](https://bevyengine.org): a rewrite of the Unity semester project
-[SolarSystem_Simulator](https://github.com/tzianale/SolarSystem_Simulator) that needs no Unity.
+SolarSystem_Simulator, without needing Unity.
 
 **Project page:** [tzialexis.ch/projects/solar-system-rs](https://tzialexis.ch/projects/solar-system-rs/)
 (live orrery and a small gravity sandbox in the browser)
