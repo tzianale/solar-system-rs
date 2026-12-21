@@ -76,6 +76,11 @@ mod tests {
             .collect();
         needed.extend(texture_path("Sun"));
         needed.extend(
+            crate::physics::moons::moon_table()
+                .iter()
+                .filter_map(|m| texture_path(m.name)),
+        );
+        needed.extend(
             [
                 "textures/2k_saturn_ring_alpha.png",
                 "skybox/stars_cubemap.png",

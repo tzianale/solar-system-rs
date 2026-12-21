@@ -21,6 +21,10 @@ pub fn texture_path(name: &str) -> Option<String> {
     match name {
         "Venus" => Some("textures/2k_venus_surface.jpg".into()),
         "Earth" => Some("textures/2k_earth_daymap.jpg".into()),
+        "Moon" => Some("textures/2k_moon.jpg".into()),
+        "Phobos" | "Deimos" | "Io" | "Europa" | "Ganymede" | "Callisto" | "Titan" => {
+            Some(format!("textures/moon_{}.jpg", name.to_lowercase()))
+        }
         n if TEXTURED.contains(&n) => Some(format!("textures/2k_{}.jpg", n.to_lowercase())),
         _ => None,
     }
@@ -78,6 +82,10 @@ pub fn default_color(name: &str) -> Color {
         "Uranus" => Color::srgb(0.6, 0.85, 0.9),
         "Neptune" => Color::srgb(0.3, 0.45, 0.9),
         "Pluto" => Color::srgb(0.75, 0.65, 0.55),
+        "Moon" | "Phobos" | "Deimos" | "Callisto" | "Ganymede" => Color::srgb(0.65, 0.65, 0.65),
+        "Io" => Color::srgb(0.85, 0.75, 0.35),
+        "Europa" => Color::srgb(0.85, 0.8, 0.7),
+        "Titan" => Color::srgb(0.85, 0.6, 0.25),
         _ => Color::srgb(0.7, 0.7, 0.7),
     }
 }
@@ -206,6 +214,32 @@ fn spawn_body(
     entity.id()
 }
 
+/// Drawn offset of a moon from its planet at a date, for the given size mode.
+pub fn moon_world_offset(
+    m: &crate::physics::moons::MoonElements,
+    days_since_j2000: f64,
+    parent_radius_km: f64,
+    parent_display_radius: f32,
+    mode: SizeMode,
+) -> Vec3 {
+    use crate::physics::moons::{Plane, moon_offset_km};
+    let mut km = moon_offset_km(m, days_since_j2000);
+    if m.plane == Plane::ParentEquator {
+        km = axial_tilt(m.parent).as_dquat() * km;
+    }
+    Vec3::from_array(crate::scale::moon_display_offset(
+        km.to_array(),
+        parent_radius_km,
+        parent_display_radius,
+        mode,
+    ))
+}
+
+/// Rotation that tilts a body's spin axis (and equator) by its axial tilt.
+pub fn axial_tilt(name: &str) -> Quat {
+    facts(name).map_or(Quat::IDENTITY, |f| Quat::from_rotation_z(f.3.to_radians()))
+}
+
 /// Size every body for the current [`SizeMode`] (meshes are unit spheres).
 pub fn apply_size_mode(mode: Res<SizeMode>, mut bodies: Query<(&mut BodyMarker, &mut Transform)>) {
     for (mut body, mut t) in &mut bodies {
@@ -319,7 +353,7 @@ fn select_on_click(
 
 /// (name, equatorial radius km, sidereal rotation hours, axial tilt deg).
 /// Tilts above 90° encode retrograde spin, so the hours are all positive.
-const BODY_FACTS: [(&str, f64, f64, f32); 10] = [
+const BODY_FACTS: [(&str, f64, f64, f32); 18] = [
     ("Sun", 696_000.0, 609.12, 7.25),
     ("Mercury", 2440.0, 1407.6, 0.03),
     ("Venus", 6052.0, 5832.5, 177.4),
@@ -330,6 +364,15 @@ const BODY_FACTS: [(&str, f64, f64, f32); 10] = [
     ("Uranus", 25559.0, 17.24, 97.77),
     ("Neptune", 24764.0, 16.11, 28.32),
     ("Pluto", 1188.0, 153.3, 122.53),
+    // Moons spin once per orbit (tidally locked); tilt is relative to the reference plane.
+    ("Moon", 1737.4, 655.72, 6.68),
+    ("Phobos", 11.27, 7.654, 0.0),
+    ("Deimos", 6.2, 30.30, 0.0),
+    ("Io", 1821.6, 42.46, 0.0),
+    ("Europa", 1560.8, 85.23, 0.0),
+    ("Ganymede", 2634.1, 171.71, 0.0),
+    ("Callisto", 2410.3, 400.54, 0.0),
+    ("Titan", 2574.7, 382.69, 0.0),
 ];
 
 fn facts(name: &str) -> Option<&'static (&'static str, f64, f64, f32)> {
@@ -522,6 +565,40 @@ mod tests {
             mat.base_color_texture.is_none(),
             "no real-Sun texture on a user body"
         );
+    }
+
+    #[test]
+    fn moons_have_textures_and_radii() {
+        assert_eq!(
+            texture_path("Moon").as_deref(),
+            Some("textures/2k_moon.jpg")
+        );
+        assert_eq!(texture_path("Io").as_deref(), Some("textures/moon_io.jpg"));
+        for m in crate::physics::moons::moon_table() {
+            assert_eq!(radius_km(m.name), Some(m.radius_km), "{}", m.name);
+            assert!(texture_path(m.name).is_some(), "{}", m.name);
+        }
+    }
+
+    #[test]
+    fn titan_orbit_follows_saturns_equator() {
+        use crate::physics::moons::moon;
+        let titan = moon("Titan").unwrap();
+        let max_lat = (0..64)
+            .map(|i| {
+                let o =
+                    moon_world_offset(titan, i as f64 * 0.25, 60_268.0, 4.0, SizeMode::Enlarged);
+                (o.y / o.length()).asin().to_degrees().abs()
+            })
+            .fold(0.0, f32::max);
+        assert!((26.0..27.5).contains(&max_lat), "max latitude {max_lat}");
+    }
+
+    #[test]
+    fn enlarged_io_clears_jupiter() {
+        let io = crate::physics::moons::moon("Io").unwrap();
+        let o = moon_world_offset(io, 0.0, 71_492.0, 4.44, SizeMode::Enlarged);
+        assert!(o.length() > 4.44 + 0.3, "{}", o.length());
     }
 
     #[test]

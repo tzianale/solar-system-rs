@@ -21,7 +21,10 @@ impl Default for PlanetInfoDb {
 
 impl PlanetInfoDb {
     pub fn get(&self, name: &str) -> Option<&PlanetInfo> {
-        let name = name.trim();
+        let name = match name.trim() {
+            "Moon" => "Earths Moon",
+            other => other,
+        };
         self.0.iter().find(|p| p.name.eq_ignore_ascii_case(name))
     }
 }
@@ -193,6 +196,18 @@ mod tests {
         };
         assert!(db.for_body(&real).is_some());
         assert!(db.for_body(&fake).is_none());
+    }
+
+    #[test]
+    fn moons_have_info() {
+        let db = PlanetInfoDb::default();
+        assert_eq!(db.get("Moon").unwrap().name, "Earths Moon");
+        for m in crate::physics::moons::moon_table() {
+            let info = db
+                .get(m.name)
+                .unwrap_or_else(|| panic!("no info for {}", m.name));
+            assert!(!info.description.is_empty(), "{}", m.name);
+        }
     }
 
     #[test]

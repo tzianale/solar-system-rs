@@ -12,3 +12,8 @@ Saturn;568E+24_kg;Gas Giant; at 1 bar -> -139°C;60268_km;1.07_g;9.70_km/s;146;P
 Uranus;86.8E+24_kg;Ice Giant; at 1 bar -> -197°C;25559_km;0.89_g;6.80_km/s;28;Present;2732.7_* 10 ^ 6 km;3001.4_* 10 ^ 6 km;30589_d;  0.72 d
 Neptune;102E+24_kg;Ice Giant; at 1 bar -> -201°C;24764_km;1.14_g;5.40_km/s;16;Present;4471.1_* 10 ^ 6 km;4558.9_* 10 ^ 6 km;59800_d;  0.67 d
 Pluto;0.0130E+24_kg;Dwarf Planet; -247°C / -233°C;1188_km;0.06_g;4.70_km/s;5;None;4436.8_* 10 ^ 6 km;7375.9_* 10 ^ 6 km;90560_d;  6.39 d
+Io;0.0893E+24_kg;Volcanic Moon; -143°C (average);1821.6_km;0.18_g;17.34_km/s (jovian orbit);0;None; 420.0_* 10 ^ 3 km; 423.4_* 10 ^ 3 km;1.77_d (jovian orbit);  1.77 d
+Europa;0.048E+24_kg;Icy Moon; -160°C (equator);1560.8_km;0.13_g;13.74_km/s (jovian orbit);0;None; 664.9_* 10 ^ 3 km; 677.0_* 10 ^ 3 km;3.55_d (jovian orbit);  3.55 d
+Ganymede;0.148E+24_kg;Icy Moon; -163°C (average);2634.1_km;0.15_g;10.88_km/s (jovian orbit);0;None;1069.2_* 10 ^ 3 km;1071.6_* 10 ^ 3 km;7.15_d (jovian orbit);  7.15 d
+Callisto;0.108E+24_kg;Icy Moon; -139°C (average);2410.3_km;0.13_g;8.20_km/s (jovian orbit);0;None;1869.0_* 10 ^ 3 km;1897.0_* 10 ^ 3 km;16.69_d (jovian orbit); 16.69 d
+Titan;0.135E+24_kg;Icy Moon; -179°C (surface);2574.7_km;0.14_g;5.57_km/s (saturnian orbit);0;None;1186.7_* 10 ^ 3 km;1257.1_* 10 ^ 3 km;15.95_d (saturnian orbit); 15.95 d

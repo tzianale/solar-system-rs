@@ -4,9 +4,12 @@ use crate::app::AppState;
 use crate::physics::kepler::{
     date_from_days, days_since_j2000, heliocentric_position, orbital_period_days,
 };
+use crate::physics::moons::{MoonElements, moon_table};
 use crate::physics::planets::{KeplerElements, planet_table};
-use crate::scale::AU_TO_WORLD;
-use crate::scene::{BodySpawner, LineColor, body_rotation, default_color, radius_km};
+use crate::scale::{AU_TO_WORLD, SizeMode, display_radius};
+use crate::scene::{
+    BodyMarker, BodySpawner, LineColor, body_rotation, default_color, moon_world_offset, radius_km,
+};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use chrono::{NaiveDate, Utc};
@@ -102,7 +105,13 @@ impl Plugin for ExplorerPlugin {
             .add_systems(OnEnter(AppState::Explorer), setup)
             .add_systems(
                 Update,
-                (tick_clock, place_planets, draw_orbits)
+                (
+                    tick_clock,
+                    place_planets,
+                    place_moons,
+                    draw_orbits,
+                    draw_moon_orbits,
+                )
                     .chain()
                     .run_if(in_state(AppState::Explorer)),
             )
@@ -131,6 +140,7 @@ fn setup(mut spawner: BodySpawner, mut date_input: ResMut<DateInput>) {
         .entity(sun)
         .insert(DespawnOnExit(AppState::Explorer));
 
+    let mut planets = std::collections::HashMap::new();
     for (name, elements) in planet_table() {
         let e = spawner.spawn(name, radius_km(name).unwrap_or(3000.0), default_color(name));
         spawner.commands.entity(e).insert((
@@ -141,6 +151,71 @@ fn setup(mut spawner: BodySpawner, mut date_input: ResMut<DateInput>) {
             },
             DespawnOnExit(AppState::Explorer),
         ));
+        planets.insert(*name, e);
+    }
+    for m in moon_table() {
+        let Some(&parent) = planets.get(m.parent) else {
+            continue;
+        };
+        let e = spawner.spawn(m.name, m.radius_km, default_color(m.name));
+        spawner.commands.entity(e).insert((
+            MoonOf {
+                parent,
+                elements: m,
+            },
+            DespawnOnExit(AppState::Explorer),
+        ));
+    }
+}
+
+/// A moon placed analytically around its planet's entity.
+#[derive(Component)]
+struct MoonOf {
+    parent: Entity,
+    elements: &'static MoonElements,
+}
+
+/// Points in each moon orbit line.
+const MOON_ORBIT_POINTS: usize = 96;
+
+fn place_moons(
+    clock: Res<SimClock>,
+    mode: Res<SizeMode>,
+    planets: Query<(&Transform, &BodyMarker), Without<MoonOf>>,
+    mut moons: Query<(&MoonOf, &BodyMarker, &mut Transform)>,
+) {
+    let d = clock.days_since_j2000;
+    for (moon, marker, mut t) in &mut moons {
+        let Ok((parent_t, parent)) = planets.get(moon.parent) else {
+            continue;
+        };
+        let parent_r = display_radius(parent.radius_km, false, *mode);
+        t.translation = parent_t.translation
+            + moon_world_offset(moon.elements, d, parent.radius_km, parent_r, *mode);
+        t.rotation = body_rotation(&marker.name, d);
+    }
+}
+
+fn draw_moon_orbits(
+    clock: Res<SimClock>,
+    mode: Res<SizeMode>,
+    mut gizmos: Gizmos,
+    planets: Query<(&Transform, &BodyMarker), Without<MoonOf>>,
+    moons: Query<(&MoonOf, &LineColor)>,
+) {
+    let d = clock.days_since_j2000;
+    for (moon, color) in &moons {
+        let Ok((parent_t, parent)) = planets.get(moon.parent) else {
+            continue;
+        };
+        let parent_r = display_radius(parent.radius_km, false, *mode);
+        let period = 360.0 / moon.elements.n_deg_day;
+        let points = (0..=MOON_ORBIT_POINTS).map(|i| {
+            let t = d + period * i as f64 / MOON_ORBIT_POINTS as f64;
+            parent_t.translation
+                + moon_world_offset(moon.elements, t, parent.radius_km, parent_r, *mode)
+        });
+        gizmos.linestrip(points, color.0.with_alpha(0.35));
     }
 }
 
@@ -154,7 +229,7 @@ fn to_world(au: crate::physics::DVec3) -> Vec3 {
 
 fn place_planets(
     clock: Res<SimClock>,
-    mut planets: Query<(&KeplerBody, &crate::scene::BodyMarker, &mut Transform)>,
+    mut planets: Query<(&KeplerBody, &BodyMarker, &mut Transform)>,
 ) {
     let d = clock.days_since_j2000;
     for (body, marker, mut transform) in &mut planets {
