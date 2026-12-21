@@ -45,6 +45,7 @@ pub fn build_app() -> App {
             crate::camera::CameraPlugin,
             crate::scene::ScenePlugin,
             crate::explorer::ExplorerPlugin,
+            crate::sandbox::SandboxPlugin,
         ));
     app
 }

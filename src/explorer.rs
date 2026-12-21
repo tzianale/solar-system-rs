@@ -63,6 +63,17 @@ struct DateInput {
     invalid: bool,
 }
 
+/// Speed to apply once a mode has started (from the `--speed N` flag).
+#[derive(Resource)]
+pub struct StartSpeed(pub f64);
+
+fn apply_start_speed(mut commands: Commands, speed: Option<Res<StartSpeed>>, mut clock: ResMut<SimClock>) {
+    if let Some(speed) = speed {
+        clock.days_per_sec = speed.0.clamp(MIN_RATE, MAX_RATE);
+        commands.remove_resource::<StartSpeed>();
+    }
+}
+
 pub struct ExplorerPlugin;
 
 impl Plugin for ExplorerPlugin {
@@ -74,6 +85,7 @@ impl Plugin for ExplorerPlugin {
                 Update,
                 (tick_clock, place_planets, draw_orbits).chain().run_if(in_state(AppState::Explorer)),
             )
+            .add_systems(Update, apply_start_speed.run_if(not(in_state(AppState::Menu))))
             .add_systems(EguiPrimaryContextPass, time_bar.run_if(in_state(AppState::Explorer)));
     }
 }

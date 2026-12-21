@@ -19,6 +19,12 @@ fn main() {
     {
         app.insert_resource(solar_system::camera::StartFocus(name.clone()));
     }
+    // `--speed N` starts the clock at N days per second.
+    if let Some(i) = args.iter().position(|a| a == "--speed")
+        && let Some(n) = args.get(i + 1).and_then(|v| v.parse::<f64>().ok())
+    {
+        app.insert_resource(solar_system::explorer::StartSpeed(n));
+    }
     // `--screenshot PATH` saves a screenshot after a few seconds, then quits.
     if let Some(i) = args.iter().position(|a| a == "--screenshot")
         && let Some(path) = args.get(i + 1)

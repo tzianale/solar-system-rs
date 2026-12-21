@@ -1,0 +1,436 @@
+//! Sandbox mode: real-unit N-body gravity, starting from the real solar system.
+
+use crate::app::AppState;
+use crate::explorer::{MAX_RATE, MIN_RATE, SimClock, advance};
+use crate::physics::DVec3;
+use crate::physics::kepler::date_from_days;
+use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
+use crate::scale::{AU_TO_WORLD, SUN_RENDER_RADIUS, render_radius};
+use crate::scene::{BodyMarker, LineColor, Selected, body_rotation, default_color, radius_km, spawn_body};
+use bevy::prelude::*;
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
+use std::collections::VecDeque;
+
+/// Points kept in each trail.
+const TRAIL_LEN: usize = 1000;
+/// A trail point is added each time a body sweeps this angle around the Sun (radians),
+/// so every trail shows roughly the last orbit whatever the speed.
+const TRAIL_SWEEP: f32 = std::f32::consts::TAU / TRAIL_LEN as f32;
+
+/// Text the user typed into the "New body" form.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewBodyForm {
+    pub name: String,
+    pub mass_kg: String,
+    pub diameter_km: String,
+    pub color: [f32; 3],
+    /// World axes (Y up), in AU.
+    pub pos_au: [String; 3],
+    /// World axes (Y up), in km/s.
+    pub vel_kms: [String; 3],
+}
+
+/// Check the form; on success return (name, body in SI units, diameter in km).
+pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), String> {
+    fn number(label: &str, text: &str) -> Result<f64, String> {
+        match text.trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => Ok(v),
+            _ => Err(format!("{label} must be a number")),
+        }
+    }
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err("Name cannot be empty".into());
+    }
+    let mass = number("Mass", &form.mass_kg)?;
+    if mass <= 0.0 {
+        return Err("Mass must be greater than zero".into());
+    }
+    let diameter = number("Diameter", &form.diameter_km)?;
+    if diameter <= 0.0 {
+        return Err("Diameter must be greater than zero".into());
+    }
+    let axis = ["x", "y", "z"];
+    let mut pos = [0.0; 3];
+    let mut vel = [0.0; 3];
+    for i in 0..3 {
+        pos[i] = number(&format!("Position {}", axis[i]), &form.pos_au[i])? * AU_M;
+        vel[i] = number(&format!("Velocity {}", axis[i]), &form.vel_kms[i])? * 1000.0;
+    }
+    Ok((name.to_string(), Body { pos: DVec3::from_array(pos), vel: DVec3::from_array(vel), mass }, diameter))
+}
+
+impl Default for NewBodyForm {
+    fn default() -> Self {
+        // A Jupiter-mass rogue planet crossing the inner system.
+        NewBodyForm {
+            name: "Rogue".into(),
+            mass_kg: "1.9e27".into(),
+            diameter_km: "140000".into(),
+            color: [0.9, 0.3, 0.6],
+            pos_au: ["3".into(), "0".into(), "3".into()],
+            vel_kms: ["-12".into(), "0".into(), "-6".into()],
+        }
+    }
+}
+
+/// Physics state, index-aligned: body i is drawn by entity i.
+#[derive(Resource, Default)]
+pub struct SandboxWorld {
+    pub names: Vec<String>,
+    pub bodies: Vec<Body>,
+    pub entities: Vec<Entity>,
+}
+
+impl SandboxWorld {
+    fn index_of(&self, entity: Entity) -> Option<usize> {
+        self.entities.iter().position(|&e| e == entity)
+    }
+}
+
+#[derive(Component, Default)]
+struct Trail(VecDeque<Vec3>);
+
+/// Request to add a validated body to the running sandbox.
+#[derive(Message, Debug, Clone)]
+pub struct AddBody {
+    pub name: String,
+    pub body: Body,
+    pub diameter_km: f64,
+    pub color: Color,
+}
+
+fn handle_add_body(
+    mut requests: MessageReader<AddBody>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
+    mut world: ResMut<SandboxWorld>,
+) {
+    for req in requests.read() {
+        let radius = render_radius(req.diameter_km / 2.0);
+        let e = spawn_sandbox_body(&mut commands, &mut meshes, &mut materials, &assets, &req.name, radius, req.color, req.body.pos);
+        world.names.push(req.name.clone());
+        world.bodies.push(req.body);
+        world.entities.push(e);
+    }
+}
+
+#[derive(Resource, Default)]
+struct FormState {
+    form: NewBodyForm,
+    error: Option<String>,
+}
+
+pub struct SandboxPlugin;
+
+impl Plugin for SandboxPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SandboxWorld>()
+            .init_resource::<FormState>()
+            .add_systems(OnEnter(AppState::Sandbox), setup)
+            .add_systems(OnExit(AppState::Sandbox), |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default())
+            .add_message::<AddBody>()
+            .add_systems(
+                Update,
+                (handle_add_body, simulate, place_bodies, update_trails, draw_trails).chain().run_if(in_state(AppState::Sandbox)),
+            )
+            .add_systems(EguiPrimaryContextPass, sandbox_ui.run_if(in_state(AppState::Sandbox)));
+    }
+}
+
+fn to_world(pos_m: DVec3) -> Vec3 {
+    (pos_m / AU_M * AU_TO_WORLD).as_vec3()
+}
+
+fn spawn_sandbox_body(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    assets: &AssetServer,
+    name: &str,
+    radius: f32,
+    color: Color,
+    pos: DVec3,
+) -> Entity {
+    let e = spawn_body(commands, meshes, materials, assets, name, radius, color);
+    commands.entity(e).insert((
+        Transform::from_translation(to_world(pos)),
+        Trail::default(),
+        DespawnOnExit(AppState::Sandbox),
+    ));
+    e
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    assets: Res<AssetServer>,
+    mut world: ResMut<SandboxWorld>,
+) {
+    let clock = SimClock::now();
+    commands.insert_resource(clock);
+    *world = SandboxWorld::default();
+    for (name, body) in solar_system_initial(clock.days_since_j2000) {
+        let radius = if name == "Sun" {
+            SUN_RENDER_RADIUS
+        } else {
+            render_radius(radius_km(&name).unwrap_or(3000.0))
+        };
+        let e = spawn_sandbox_body(&mut commands, &mut meshes, &mut materials, &assets, &name, radius, default_color(&name), body.pos);
+        world.names.push(name);
+        world.bodies.push(body);
+        world.entities.push(e);
+    }
+}
+
+/// Split `sim_secs`
+
+/// Largest physics step, in seconds.
+pub const MAX_DT: f64 = 3600.0;
+/// Most physics steps per frame; beyond this the step grows instead.
+pub const MAX_SUBSTEPS: u32 = 2000;
+
+/// Split `sim_secs` of simulated time into equal physics steps of at most
+/// `MAX_DT` seconds, capped at `MAX_SUBSTEPS`. Returns (steps, dt).
+pub fn substeps(sim_secs: f64) -> (u32, f64) {
+    if sim_secs <= 0.0 {
+        return (0, 0.0);
+    }
+    let n = ((sim_secs / MAX_DT).ceil() as u32).clamp(1, MAX_SUBSTEPS);
+    (n, sim_secs / n as f64)
+}
+
+fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<SandboxWorld>) {
+    let before = clock.days_since_j2000;
+    advance(&mut clock, time.delta_secs_f64());
+    let (n, dt) = substeps((clock.days_since_j2000 - before) * 86_400.0);
+    for _ in 0..n {
+        step(&mut world.bodies, dt);
+    }
+}
+
+fn place_bodies(
+    clock: Res<SimClock>,
+    world: Res<SandboxWorld>,
+    mut transforms: Query<(&BodyMarker, &mut Transform)>,
+) {
+    for (body, &entity) in world.bodies.iter().zip(&world.entities) {
+        if let Ok((marker, mut t)) = transforms.get_mut(entity) {
+            t.translation = to_world(body.pos);
+            t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
+        }
+    }
+}
+
+fn update_trails(world: Res<SandboxWorld>, mut trails: Query<(&Transform, &mut Trail)>) {
+    let sun = world.entities.first().and_then(|&e| trails.get(e).ok()).map(|(t, _)| t.translation).unwrap_or_default();
+    for (t, mut trail) in &mut trails {
+        let p = t.translation;
+        let min_step = ((p - sun).length() * TRAIL_SWEEP).max(0.05);
+        if trail.0.back().is_none_or(|last| last.distance(p) >= min_step) {
+            trail.0.push_back(p);
+            if trail.0.len() > TRAIL_LEN {
+                trail.0.pop_front();
+            }
+        }
+    }
+}
+
+fn draw_trails(mut gizmos: Gizmos, trails: Query<(&Transform, &Trail, &LineColor)>) {
+    for (t, trail, color) in &trails {
+        let n = trail.0.len().max(1) as f32;
+        let points = trail.0.iter().copied().chain(std::iter::once(t.translation));
+        let colors = (0..=trail.0.len()).map(|i| color.0.with_alpha(0.1 + 0.8 * i as f32 / n));
+        gizmos.linestrip_gradient(points.zip(colors));
+    }
+}
+
+fn sandbox_ui(
+    mut contexts: EguiContexts,
+    mut commands: Commands,
+    mut add: MessageWriter<AddBody>,
+    mut world: ResMut<SandboxWorld>,
+    mut state: ResMut<FormState>,
+    mut clock: ResMut<SimClock>,
+    mut selected: ResMut<Selected>,
+) -> Result {
+    let ctx = contexts.ctx_mut()?;
+
+    egui::Window::new("time")
+        .title_bar(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(date_from_days(clock.days_since_j2000).format("%Y-%m-%d").to_string()).monospace().size(18.0));
+                ui.separator();
+                let label = if clock.paused { "▶ Play" } else { "⏸ Pause" };
+                if ui.button(label).clicked() {
+                    clock.paused = !clock.paused;
+                }
+                ui.add(egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE).logarithmic(true).suffix(" days/s").fixed_decimals(1));
+                ui.separator();
+                ui.label(format!("{} bodies", world.bodies.len()));
+            });
+        });
+
+    let state = &mut *state;
+    egui::Window::new("New body")
+        .anchor(egui::Align2::LEFT_TOP, [12.0, 12.0])
+        .resizable(false)
+        .default_open(true)
+        .show(ctx, |ui| {
+            let form = &mut state.form;
+            egui::Grid::new("new_body").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut form.name);
+                ui.end_row();
+                ui.label("Mass (kg)");
+                ui.text_edit_singleline(&mut form.mass_kg);
+                ui.end_row();
+                ui.label("Diameter (km)");
+                ui.text_edit_singleline(&mut form.diameter_km);
+                ui.end_row();
+                ui.label("Colour");
+                ui.color_edit_button_rgb(&mut form.color);
+                ui.end_row();
+                ui.label("Position (AU)");
+                ui.horizontal(|ui| {
+                    for v in &mut form.pos_au {
+                        ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
+                    }
+                });
+                ui.end_row();
+                ui.label("Velocity (km/s)");
+                ui.horizontal(|ui| {
+                    for v in &mut form.vel_kms {
+                        ui.add(egui::TextEdit::singleline(v).desired_width(52.0));
+                    }
+                });
+                ui.end_row();
+            });
+            ui.small("x, y, z with y pointing up out of the orbital plane");
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button("Add body").clicked() {
+                    match validate_new_body(form) {
+                        Ok((name, body, diameter_km)) => {
+                            let [r, g, b] = form.color;
+                            add.write(AddBody { name, body, diameter_km, color: Color::srgb(r, g, b) });
+                            state.error = None;
+                        }
+                        Err(message) => state.error = Some(message),
+                    }
+                }
+                let removable = selected.0.and_then(|e| world.index_of(e)).filter(|&i| i > 0);
+                if ui.add_enabled(removable.is_some(), egui::Button::new("Remove selected")).clicked()
+                    && let Some(i) = removable
+                {
+                    commands.entity(world.entities[i]).despawn();
+                    world.names.remove(i);
+                    world.bodies.remove(i);
+                    world.entities.remove(i);
+                    selected.0 = None;
+                }
+            });
+            if let Some(message) = &state.error {
+                ui.colored_label(egui::Color32::from_rgb(255, 110, 110), message);
+            }
+        });
+
+    if let Some(i) = selected.0.and_then(|e| world.index_of(e)) {
+        let body = world.bodies[i];
+        let sun = world.bodies[0];
+        egui::Window::new(world.names[i].clone())
+            .id(egui::Id::new("sandbox_live"))
+            .anchor(egui::Align2::LEFT_BOTTOM, [12.0, -12.0])
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(format!("Mass: {:.3e} kg", body.mass));
+                ui.label(format!("Speed: {:.2} km/s", (body.vel - sun.vel).length() / 1000.0));
+                ui.label(format!("Distance from Sun: {:.3} AU", body.pos.distance(sun.pos) / AU_M));
+            });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::physics::nbody::AU_M;
+
+    fn earth_like() -> NewBodyForm {
+        NewBodyForm {
+            name: "Nova".into(),
+            mass_kg: "5.97e24".into(),
+            diameter_km: "12756".into(),
+            color: [0.2, 0.5, 0.9],
+            pos_au: ["1.5".into(), "0".into(), "0".into()],
+            vel_kms: ["0".into(), "0".into(), "-24.3".into()],
+        }
+    }
+
+    #[test]
+    fn validate_new_body_accepts_valid_form() {
+        let (name, body, diameter) = validate_new_body(&earth_like()).unwrap();
+        assert_eq!(name, "Nova");
+        assert_eq!(body.pos.x, 1.5 * AU_M);
+        assert_eq!(body.vel.z, -24_300.0);
+        assert_eq!(body.mass, 5.97e24);
+        assert_eq!(diameter, 12756.0);
+    }
+
+    #[test]
+    fn substeps_cover_the_frame_exactly() {
+        let (n, dt) = substeps(10_000.0);
+        assert_eq!(n, 3);
+        assert!((n as f64 * dt - 10_000.0).abs() < 1e-9);
+        assert_eq!(substeps(0.0).0, 0);
+        // 365 days/s at 60 fps is capped, so dt grows instead of the step count.
+        let (n, dt) = substeps(365.25 * 86_400.0 / 60.0);
+        assert!(n <= MAX_SUBSTEPS && dt <= 3600.0, "n={n} dt={dt}");
+        // A one-second frame stall at top speed.
+        let (n, _) = substeps(365.25 * 86_400.0);
+        assert_eq!(n, MAX_SUBSTEPS);
+    }
+
+    #[test]
+    fn add_body_message_spawns_and_simulates() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<SandboxWorld>()
+            .add_message::<AddBody>()
+            .add_systems(Update, handle_add_body);
+        let (name, body, diameter_km) = validate_new_body(&earth_like()).unwrap();
+        app.world_mut().write_message(AddBody { name, body, diameter_km, color: Color::WHITE });
+        app.update();
+        let world = app.world().resource::<SandboxWorld>();
+        assert_eq!(world.names, vec!["Nova".to_string()]);
+        assert_eq!(world.bodies.len(), 1);
+        let e = world.entities[0];
+        assert_eq!(app.world().get::<BodyMarker>(e).unwrap().name, "Nova");
+    }
+
+    #[test]
+    fn validate_new_body_rejects() {
+        let cases: [fn(&mut NewBodyForm); 6] = [
+            |f| f.name = "  ".into(),
+            |f| f.mass_kg = "0".into(),
+            |f| f.diameter_km = "-1".into(),
+            |f| f.mass_kg = "abc".into(),
+            |f| f.pos_au[1] = "".into(),
+            |f| f.vel_kms[2] = "inf".into(),
+        ];
+        for (i, break_it) in cases.iter().enumerate() {
+            let mut form = earth_like();
+            break_it(&mut form);
+            assert!(validate_new_body(&form).is_err(), "case {i} should be rejected: {form:?}");
+        }
+    }
+}

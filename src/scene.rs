@@ -102,7 +102,7 @@ pub fn spawn_body(
     let mut entity = commands.spawn((
         BodyMarker { name: name.to_string(), radius: radius_world },
         LineColor(color),
-        Mesh3d(meshes.add(Sphere::new(radius_world).mesh().uv(64, 32))),
+        Mesh3d(meshes.add(planet_mesh(radius_world))),
         MeshMaterial3d(materials.add(material)),
         Transform::default(),
     ));
@@ -131,6 +131,12 @@ pub fn spawn_body(
         ));
     }
     entity.id()
+}
+
+/// UV sphere with its poles on Y (north = +Y = top of the texture), as the planet
+/// textures and `body_rotation` expect. Bevy's own UV sphere has its poles on Z.
+pub fn planet_mesh(radius: f32) -> Mesh {
+    Sphere::new(radius).mesh().uv(64, 32).rotated_by(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))
 }
 
 /// Flat annulus in the XZ plane with u running from the inner (0) to the outer (1) edge,
@@ -293,6 +299,19 @@ mod tests {
         let (mut app, body) = click_app();
         app.world_mut().trigger(click(body, 0.8));
         assert_eq!(app.world().resource::<Selected>().0, None);
+    }
+
+    #[test]
+    fn planet_mesh_north_pole_is_up() {
+        use bevy::mesh::VertexAttributeValues;
+        let mesh = planet_mesh(1.0);
+        let Some(VertexAttributeValues::Float32x3(pos)) = mesh.attribute(Mesh::ATTRIBUTE_POSITION) else { panic!() };
+        let Some(VertexAttributeValues::Float32x2(uv)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0) else { panic!() };
+        for (p, t) in pos.iter().zip(uv) {
+            if t[1] == 0.0 {
+                assert!((p[1] - 1.0).abs() < 1e-5, "top texture row should sit at +Y, got {p:?}");
+            }
+        }
     }
 
     #[test]
