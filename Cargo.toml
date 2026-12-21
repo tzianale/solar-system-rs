@@ -1,0 +1,22 @@
+[package]
+name = "solar-system"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+    # The "3d" + "ui" defaults minus audio (needs ALSA headers) and gamepads (needs udev headers).
+    "default_app", "3d_bevy_render", "scene", "picking", "mesh_picking",
+    "std", "bevy_winit", "default_font", "multi_threaded", "x11", "wayland",
+    "jpeg", "png", "bevy_state", "bevy_gizmos",
+] }
+bevy_egui = "0.43.2"
+bevy_panorbit_camera = "0.36.0"
+chrono = "0.4"
+glam = "0.33"
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
