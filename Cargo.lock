@@ -4810,6 +4810,8 @@ dependencies = [
  "bevy_panorbit_camera",
  "chrono",
  "glam",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

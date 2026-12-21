@@ -5,6 +5,7 @@ use crate::explorer::{SimClock, advance};
 use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
+use crate::save::{SAVE_VERSION, SandboxSave, SavedBody};
 use crate::scale::{AU_TO_WORLD, SizeMode, display_radius, moon_display_offset};
 use crate::scene::{
     BodyMarker, BodySpawner, LineColor, Selected, body_rotation, default_color, radius_km,
@@ -36,7 +37,7 @@ pub struct NewBodyForm {
 pub const MAX_MASS_KG: f64 = 1e35;
 /// Farthest a new body may start from the origin.
 pub const MAX_DISTANCE_AU: f64 = 1e5;
-const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
+pub const LIGHT_SPEED_M_S: f64 = 299_792_458.0;
 
 /// Check the form; on success return (name, body in SI units, diameter in km).
 pub fn validate_new_body(form: &NewBodyForm) -> Result<(String, Body, f64), String> {
@@ -211,6 +212,8 @@ fn handle_add_body(
 struct FormState {
     form: NewBodyForm,
     error: Option<String>,
+    /// Result of the last save or load.
+    save_status: Option<String>,
 }
 
 pub struct SandboxPlugin;
@@ -225,10 +228,13 @@ impl Plugin for SandboxPlugin {
                 |mut world: ResMut<SandboxWorld>| *world = SandboxWorld::default(),
             )
             .add_message::<AddBody>()
+            .add_message::<SaveLoad>()
+            .init_resource::<SavePath>()
             .add_systems(
                 Update,
                 (
                     handle_add_body,
+                    handle_save_load,
                     simulate,
                     resolve_collisions,
                     place_bodies,
@@ -277,29 +283,100 @@ fn spawn_sandbox_body(
 fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
     let clock = SimClock::now();
     spawner.commands.insert_resource(clock);
+    let bodies = initial_saved_bodies(clock.days_since_j2000);
+    spawn_saved(&mut spawner, &mut world, &bodies);
+}
+
+/// The starting system in save form.
+fn initial_saved_bodies(days_since_j2000: f64) -> Vec<SavedBody> {
+    let initial = solar_system_with_moons(days_since_j2000);
+    initial
+        .iter()
+        .map(|b| SavedBody {
+            name: b.name.clone(),
+            builtin: true,
+            color: srgb(default_color(&b.name)),
+            radius_km: radius_km(&b.name).unwrap_or(3000.0),
+            mass_kg: b.body.mass,
+            pos: b.body.pos.to_array(),
+            vel: b.body.vel.to_array(),
+            parent: b
+                .parent
+                .as_ref()
+                .and_then(|p| initial.iter().position(|x| x.name == *p)),
+        })
+        .collect()
+}
+
+fn srgb(c: Color) -> [f32; 3] {
+    let c = c.to_srgba();
+    [c.red, c.green, c.blue]
+}
+
+/// Replace the world with these bodies (spawning their entities).
+fn spawn_saved(spawner: &mut BodySpawner, world: &mut SandboxWorld, bodies: &[SavedBody]) {
     *world = SandboxWorld::default();
-    for InitialBody { name, body, parent } in solar_system_with_moons(clock.days_since_j2000) {
-        let radius = radius_km(&name).unwrap_or(3000.0);
-        let is_moon = parent.is_some();
-        let e = spawn_sandbox_body(
-            &mut spawner,
-            &name,
-            radius,
-            default_color(&name),
-            body.pos,
-            true,
-            !is_moon,
-        );
-        let parent = parent
-            .and_then(|p| world.names.iter().position(|n| *n == p))
-            .map(|i| world.entities[i]);
+    let entities: Vec<Entity> = bodies
+        .iter()
+        .map(|b| {
+            let [r, g, bl] = b.color;
+            spawn_sandbox_body(
+                spawner,
+                &b.name,
+                b.radius_km,
+                Color::srgb(r, g, bl),
+                DVec3::from_array(b.pos),
+                b.builtin,
+                b.parent.is_none(),
+            )
+        })
+        .collect();
+    for (b, &e) in bodies.iter().zip(&entities) {
+        let parent = b.parent.map(|p| entities[p]);
         if let Some(p) = parent {
             spawner
                 .commands
                 .entity(e)
                 .insert(crate::scene::ParentBody(p));
         }
-        world.push(name, body, e, parent, radius);
+        let body = Body {
+            pos: DVec3::from_array(b.pos),
+            vel: DVec3::from_array(b.vel),
+            mass: b.mass_kg,
+        };
+        world.push(b.name.clone(), body, e, parent, b.radius_km);
+    }
+}
+
+/// The world in save form.
+fn snapshot(
+    world: &SandboxWorld,
+    days_since_j2000: f64,
+    markers: &Query<(&BodyMarker, &LineColor)>,
+) -> SandboxSave {
+    let bodies = (0..world.bodies.len())
+        .map(|i| {
+            let (builtin, color) = markers
+                .get(world.entities[i])
+                .map(|(m, c)| (m.builtin, srgb(c.0)))
+                .unwrap_or((false, [1.0; 3]));
+            let b = world.bodies[i];
+            SavedBody {
+                name: world.names[i].clone(),
+                builtin,
+                color,
+                radius_km: world.radii_km[i],
+                mass_kg: b.mass,
+                pos: b.pos.to_array(),
+                vel: b.vel.to_array(),
+                parent: world.parent_index(i),
+            }
+        })
+        .collect();
+    SandboxSave {
+        version: SAVE_VERSION,
+        days_since_j2000,
+        bodies,
     }
 }
 
@@ -418,6 +495,7 @@ fn max_stable_dt(bodies: &[Body]) -> f64 {
 
 fn reset_form(mut state: ResMut<FormState>) {
     state.error = None;
+    state.save_status = None;
 }
 
 /// Merge touching bodies and update the scene to match.
@@ -437,6 +515,64 @@ fn resolve_collisions(
         {
             marker.radius_km = world.radii_km[i];
         }
+    }
+}
+
+/// Where the Sandbox is saved; `None` when the machine has no data folder.
+#[derive(Resource, Debug, Clone)]
+pub struct SavePath(pub Option<std::path::PathBuf>);
+
+impl Default for SavePath {
+    fn default() -> Self {
+        SavePath(crate::save::default_path())
+    }
+}
+
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveLoad {
+    Save,
+    Load,
+}
+
+fn handle_save_load(
+    mut requests: MessageReader<SaveLoad>,
+    mut spawner: BodySpawner,
+    mut world: ResMut<SandboxWorld>,
+    mut state: ResMut<FormState>,
+    (mut clock, mut selected): (ResMut<SimClock>, ResMut<Selected>),
+    path: Res<SavePath>,
+    markers: Query<(&BodyMarker, &LineColor)>,
+) {
+    for request in requests.read() {
+        let Some(path) = &path.0 else {
+            state.save_status = Some("No data folder to save in".into());
+            continue;
+        };
+        state.save_status = Some(match request {
+            SaveLoad::Save => {
+                let save = snapshot(&world, clock.days_since_j2000, &markers);
+                match crate::save::write(path, &save) {
+                    Ok(()) => format!("Saved {} bodies", save.bodies.len()),
+                    Err(e) => e,
+                }
+            }
+            SaveLoad::Load => match crate::save::read(path) {
+                Ok(save) => {
+                    for &e in &world.entities {
+                        spawner.commands.entity(e).despawn();
+                    }
+                    spawn_saved(&mut spawner, &mut world, &save.bodies);
+                    clock.days_since_j2000 = save.days_since_j2000;
+                    selected.0 = None;
+                    format!(
+                        "Loaded {} bodies ({})",
+                        save.bodies.len(),
+                        date_from_days(save.days_since_j2000).format("%Y-%m-%d")
+                    )
+                }
+                Err(e) => e,
+            },
+        });
     }
 }
 
@@ -557,6 +693,7 @@ fn sandbox_ui(
     mut contexts: EguiContexts,
     mut commands: Commands,
     mut add: MessageWriter<AddBody>,
+    mut save_load: MessageWriter<SaveLoad>,
     mut world: ResMut<SandboxWorld>,
     mut state: ResMut<FormState>,
     mut selected: ResMut<Selected>,
@@ -633,6 +770,26 @@ fn sandbox_ui(
                     selected.0 = None;
                 }
             });
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .button("💾 Save")
+                    .on_hover_text("Save this sandbox (one slot)")
+                    .clicked()
+                {
+                    save_load.write(SaveLoad::Save);
+                }
+                if ui
+                    .button("📂 Load")
+                    .on_hover_text("Load the saved sandbox")
+                    .clicked()
+                {
+                    save_load.write(SaveLoad::Load);
+                }
+            });
+            if let Some(status) = &state.save_status {
+                ui.label(egui::RichText::new(status).small());
+            }
             if let Some(message) = &state.error {
                 ui.colored_label(egui::Color32::from_rgb(255, 110, 110), message);
             }
@@ -763,6 +920,69 @@ mod tests {
             Some(big),
             "selection follows the merge"
         );
+    }
+
+    #[test]
+    fn save_then_load_restores_the_sandbox() {
+        use crate::save::SandboxSave;
+        let dir =
+            std::env::temp_dir().join(format!("solar-system-sandbox-test-{}", std::process::id()));
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Image>()
+            .init_resource::<SandboxWorld>()
+            .init_resource::<Selected>()
+            .init_resource::<FormState>()
+            .insert_resource(SavePath(Some(dir.join("sandbox.json"))))
+            .add_message::<SaveLoad>()
+            .add_systems(Startup, setup)
+            .add_systems(Update, handle_save_load);
+        app.update();
+        let names_before = app.world().resource::<SandboxWorld>().names.clone();
+        let date_before = app.world().resource::<SimClock>().days_since_j2000;
+        app.world_mut().write_message(SaveLoad::Save);
+        app.update();
+        let saved: SandboxSave = crate::save::read(&dir.join("sandbox.json")).unwrap();
+        assert_eq!(saved.bodies.len(), names_before.len());
+
+        // Change things, then load.
+        app.world_mut().resource_mut::<SimClock>().days_since_j2000 += 500.0;
+        let gone = app.world().resource::<SandboxWorld>().entities[3];
+        app.world_mut().despawn(gone);
+        app.world_mut().resource_mut::<SandboxWorld>().remove(3);
+        app.world_mut().write_message(SaveLoad::Load);
+        app.update();
+        app.update();
+        let w = app.world().resource::<SandboxWorld>();
+        assert_eq!(w.names, names_before);
+        let moon = w.names.iter().position(|n| n == "Moon").unwrap();
+        let earth = w.names.iter().position(|n| n == "Earth").unwrap();
+        assert_eq!(w.parent_index(moon), Some(earth));
+        assert_eq!(
+            app.world().resource::<SimClock>().days_since_j2000,
+            date_before
+        );
+        let count = app
+            .world_mut()
+            .query::<&BodyMarker>()
+            .iter(app.world())
+            .count();
+        assert_eq!(
+            count,
+            names_before.len(),
+            "old bodies despawned, saved ones spawned"
+        );
+        assert!(
+            app.world()
+                .resource::<FormState>()
+                .save_status
+                .as_deref()
+                .unwrap_or("")
+                .starts_with("Loaded")
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {

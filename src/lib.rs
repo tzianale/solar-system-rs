@@ -9,6 +9,7 @@ pub mod labels;
 pub mod menu;
 pub mod physics;
 pub mod sandbox;
+pub mod save;
 pub mod scale;
 pub mod scene;
 pub mod ui;
