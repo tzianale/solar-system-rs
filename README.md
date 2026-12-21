@@ -18,8 +18,6 @@ A Rust + [Bevy](https://bevyengine.org) port of the Unity Solar System Simulator
   `2027-08-02 10:07` with Earth selected, pause, and turn the camera to the day side: the Moon's
   shadow falls on North Africa. In Enlarged mode the Moon is drawn big and far out, so its shadow is
   oversized and touches Earth at most new moons, not only real eclipses.
-- **Asteroid belt:** 3,000 asteroids between Mars and Jupiter on Kepler orbits, with the Kirkwood
-  gaps Jupiter clears. They are decorative: no gravity either way.
 - **Moons** keep their near side to their planet (tidally locked).
 - **Labels** name every body (overlapping labels give way to the bigger body), and the **Bodies**
   list picks any body, moons listed under their planet.

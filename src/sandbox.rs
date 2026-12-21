@@ -704,17 +704,7 @@ fn update_origin(
     world: Res<SandboxWorld>,
     selected: Res<Selected>,
     mut origin: ResMut<WorldOrigin>,
-    belt: Option<ResMut<crate::belt::BeltCenter>>,
-    lights: Query<&ChildOf, With<PointLight>>,
 ) {
-    // The belt circles whatever carries the Sun's light.
-    if let Some(mut belt) = belt {
-        let star = lights
-            .iter()
-            .find_map(|c| world.index_of(c.parent()))
-            .map(|i| world_f64(world.bodies[i].pos));
-        belt.set_if_neq(crate::belt::BeltCenter(star));
-    }
     let anchor = selected
         .0
         .and_then(|e| world.index_of(e))

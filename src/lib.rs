@@ -1,6 +1,5 @@
 pub mod app;
 pub mod atmosphere;
-pub mod belt;
 pub mod bundle;
 pub mod camera;
 pub mod data;
