@@ -28,12 +28,15 @@ pub struct SimClock {
     pub days_since_j2000: f64,
     pub days_per_sec: f64,
     pub paused: bool,
+    /// Time runs backwards.
+    pub reverse: bool,
 }
 
 /// Move the clock forward by `dt_secs` of real time.
 pub fn advance(clock: &mut SimClock, dt_secs: f64) {
     if !clock.paused {
-        clock.days_since_j2000 += clock.days_per_sec * dt_secs;
+        let sign = if clock.reverse { -1.0 } else { 1.0 };
+        clock.days_since_j2000 += sign * clock.days_per_sec * dt_secs;
     }
 }
 
@@ -59,6 +62,7 @@ impl SimClock {
             days_since_j2000: days_since_j2000(Utc::now()),
             days_per_sec: MIN_RATE,
             paused: false,
+            reverse: false,
         }
     }
 }
@@ -219,6 +223,55 @@ fn draw_moon_orbits(
     }
 }
 
+/// Space pauses, T reverses time (ignored while typing).
+pub fn clock_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    typing: Res<crate::app::TextInputFocused>,
+    clock: Option<ResMut<SimClock>>,
+) {
+    let Some(mut clock) = clock else { return };
+    if typing.0 {
+        return;
+    }
+    if keys.just_pressed(KeyCode::Space) {
+        clock.paused = !clock.paused;
+    }
+    if keys.just_pressed(KeyCode::KeyT) {
+        clock.reverse = !clock.reverse;
+    }
+}
+
+/// Reverse, play/pause and speed controls, shared by both modes' time bars.
+pub fn playback_controls(ui: &mut egui::Ui, clock: &mut SimClock) {
+    let reverse = egui::Button::new(if clock.reverse {
+        "⏪ Reverse"
+    } else {
+        "⏩ Forward"
+    })
+    .selected(clock.reverse);
+    if ui
+        .add(reverse)
+        .on_hover_text("T: run time backwards")
+        .clicked()
+    {
+        clock.reverse = !clock.reverse;
+    }
+    let label = if clock.paused {
+        "▶ Play"
+    } else {
+        "⏸ Pause"
+    };
+    if ui.button(label).on_hover_text("Space").clicked() {
+        clock.paused = !clock.paused;
+    }
+    ui.add(
+        egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
+            .logarithmic(true)
+            .suffix(" days/s")
+            .fixed_decimals(1),
+    );
+}
+
 fn tick_clock(time: Res<Time>, mut clock: ResMut<SimClock>) {
     advance(&mut clock, time.delta_secs_f64());
 }
@@ -285,20 +338,7 @@ fn time_bar(
                     .size(18.0),
                 );
                 ui.separator();
-                let label = if clock.paused {
-                    "▶ Play"
-                } else {
-                    "⏸ Pause"
-                };
-                if ui.button(label).clicked() {
-                    clock.paused = !clock.paused;
-                }
-                ui.add(
-                    egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
-                        .logarithmic(true)
-                        .suffix(" days/s")
-                        .fixed_decimals(1),
-                );
+                playback_controls(ui, &mut clock);
                 if ui.button("Today").clicked() {
                     clock.days_since_j2000 = days_since_j2000(Utc::now());
                 }
@@ -340,6 +380,46 @@ fn time_bar(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn space_pauses_and_t_reverses_unless_typing() {
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>()
+            .init_resource::<crate::app::TextInputFocused>()
+            .insert_resource(SimClock::now())
+            .add_systems(Update, clock_keys);
+        let press = |app: &mut App, k: KeyCode| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.reset_all();
+            keys.press(k);
+            app.update();
+        };
+        press(&mut app, KeyCode::Space);
+        press(&mut app, KeyCode::KeyT);
+        let c = *app.world().resource::<SimClock>();
+        assert!(c.paused && c.reverse);
+        app.world_mut()
+            .resource_mut::<crate::app::TextInputFocused>()
+            .0 = true;
+        press(&mut app, KeyCode::Space);
+        assert!(
+            app.world().resource::<SimClock>().paused,
+            "typing a space must not unpause"
+        );
+    }
+
+    #[test]
+    fn reversed_clock_runs_backwards() {
+        let mut c = SimClock {
+            days_since_j2000: 100.0,
+            days_per_sec: 10.0,
+            paused: false,
+            reverse: true,
+        };
+        advance(&mut c, 0.5);
+        assert_eq!(c.days_since_j2000, 95.0);
+    }
+
     use super::*;
 
     #[test]
@@ -363,6 +443,7 @@ mod tests {
             days_since_j2000: 100.0,
             days_per_sec: 10.0,
             paused: false,
+            reverse: false,
         }
     }
 

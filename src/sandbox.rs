@@ -1,7 +1,7 @@
 //! Sandbox mode: real-unit N-body gravity, starting from the real solar system.
 
 use crate::app::AppState;
-use crate::explorer::{MAX_RATE, MIN_RATE, SimClock, advance};
+use crate::explorer::{SimClock, advance};
 use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
@@ -320,15 +320,17 @@ pub fn solar_system_with_moons(days_since_j2000: f64) -> Vec<InitialBody> {
 /// Advance the bodies by up to `sim_secs`, shrinking the step near close encounters.
 /// Returns how much time was actually simulated (less only if the step budget ran out).
 pub fn advance_bodies(bodies: &mut [Body], sim_secs: f64) -> f64 {
+    // Verlet is time-reversible, so running backwards is just negative steps.
+    let (sign, total) = (sim_secs.signum(), sim_secs.abs());
     let mut done = 0.0;
     let mut steps = 0;
-    while done < sim_secs && steps < MAX_STEPS_PER_FRAME {
-        let dt = (sim_secs - done).min(max_stable_dt(bodies));
-        step(bodies, dt);
+    while done < total && steps < MAX_STEPS_PER_FRAME {
+        let dt = (total - done).min(max_stable_dt(bodies));
+        step(bodies, sign * dt);
         done += dt;
         steps += 1;
     }
-    done
+    sign * done
 }
 
 /// Largest physics step, in seconds.
@@ -463,20 +465,7 @@ fn sandbox_time_bar(
                     .size(18.0),
                 );
                 ui.separator();
-                let label = if clock.paused {
-                    "▶ Play"
-                } else {
-                    "⏸ Pause"
-                };
-                if ui.button(label).clicked() {
-                    clock.paused = !clock.paused;
-                }
-                ui.add(
-                    egui::Slider::new(&mut clock.days_per_sec, MIN_RATE..=MAX_RATE)
-                        .logarithmic(true)
-                        .suffix(" days/s")
-                        .fixed_decimals(1),
-                );
+                crate::explorer::playback_controls(ui, &mut clock);
                 ui.separator();
                 crate::ui::view_controls(ui, &mut size_mode);
                 ui.separator();
@@ -710,6 +699,30 @@ mod tests {
         assert_eq!(w.parents, vec![None, None]);
         assert_eq!(w.radii_km, vec![696_000.0, 1737.4]);
         assert_eq!(w.parent_index(1), None);
+    }
+
+    #[test]
+    fn running_backwards_retraces_the_orbits() {
+        let start: Vec<Body> = solar_system_with_moons(0.0)
+            .iter()
+            .map(|b| b.body)
+            .collect();
+        let mut bodies = start.clone();
+        for _ in 0..30 {
+            advance_bodies(&mut bodies, 86_400.0);
+        }
+        let mut back = 0.0;
+        for _ in 0..30 {
+            back += advance_bodies(&mut bodies, -86_400.0);
+        }
+        assert_eq!(back, -30.0 * 86_400.0);
+        for (a, b) in start.iter().zip(&bodies) {
+            assert!(
+                a.pos.distance(b.pos) < 1_000.0,
+                "{} m off",
+                a.pos.distance(b.pos)
+            );
+        }
     }
 
     #[test]

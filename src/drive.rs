@@ -48,6 +48,7 @@ fn parse_key(name: &str) -> Option<(KeyCode, Key)> {
         "Backspace" => (KeyCode::Backspace, Key::Backspace),
         "Space" => (KeyCode::Space, Key::Space),
         "KeyR" => letter(KeyCode::KeyR, "r"),
+        "KeyT" => letter(KeyCode::KeyT, "t"),
         "KeyL" => letter(KeyCode::KeyL, "l"),
         "KeyB" => letter(KeyCode::KeyB, "b"),
         _ => {

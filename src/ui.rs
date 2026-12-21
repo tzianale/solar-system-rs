@@ -81,7 +81,10 @@ pub struct InfoPanelPlugin;
 impl Plugin for InfoPanelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlanetInfoDb>()
-            .add_systems(Update, view_keys.run_if(not(in_state(AppState::Menu))))
+            .add_systems(
+                Update,
+                (view_keys, crate::explorer::clock_keys).run_if(not(in_state(AppState::Menu))),
+            )
             .add_systems(
                 EguiPrimaryContextPass,
                 (info_panel, help_hint).run_if(not(in_state(AppState::Menu))),
@@ -144,7 +147,7 @@ fn help_hint(mut contexts: EguiContexts) -> Result {
         .interactable(false)
         .show(ctx, |ui| {
             ui.label(
-                egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · R real sizes · Esc menu")
+                egui::RichText::new("Left-drag orbit · Right-drag pan · Wheel zoom · Click or 0–9 select · Backspace deselect · R real sizes · Space pause · T reverse · Esc menu")
                     .small()
                     .color(egui::Color32::from_gray(150)),
             );
