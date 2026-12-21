@@ -532,6 +532,37 @@ pub fn advance_with_contacts(bodies: &mut [Body], radii_m: &[f64], sim_secs: f64
     sign * done
 }
 
+/// Like `advance_with_contacts`, carrying an optional spaceship along in the same steps.
+pub fn advance_with_ship(
+    bodies: &mut [Body],
+    radii_m: &[f64],
+    mut ship: Option<&mut crate::ship::Ship>,
+    sim_secs: f64,
+) -> f64 {
+    let Some(ship) = ship.as_deref_mut().filter(|s| s.crashed_into.is_none()) else {
+        return advance_with_contacts(bodies, radii_m, sim_secs);
+    };
+    let (sign, total) = (sim_secs.signum(), sim_secs.abs());
+    let mut done = 0.0;
+    let mut steps = 0;
+    let mut before = bodies.to_vec();
+    // The ship takes small steps near planets: allow more of them than the bodies need.
+    while done < total && steps < 8 * MAX_STEPS_PER_FRAME {
+        let dt = (total - done)
+            .min(max_stable_dt(bodies))
+            .min(crate::ship::ship_dt(ship, bodies));
+        before.copy_from_slice(bodies);
+        step(bodies, sign * dt);
+        crate::ship::step_ship(ship, &before, bodies, radii_m, sign * dt);
+        done += dt;
+        steps += 1;
+        if ship.crashed_into.is_some() || first_contact(bodies, radii_m).is_some() {
+            break;
+        }
+    }
+    sign * done
+}
+
 /// The first pair of bodies whose surfaces touch, if any (no radii means no contacts).
 fn first_contact(bodies: &[Body], radii_m: &[f64]) -> Option<(usize, usize)> {
     if radii_m.len() != bodies.len() {
@@ -1430,6 +1461,68 @@ mod tests {
         let holder = app.world().get::<BodyMarker>(lights[0]).unwrap();
         assert_eq!(holder.name, "Jupiter");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    fn system_with_ship() -> (Vec<Body>, Vec<f64>, crate::ship::Ship) {
+        let sys = solar_system_with_moons(0.0);
+        let bodies: Vec<Body> = sys.iter().map(|b| b.body).collect();
+        let radii: Vec<f64> = sys
+            .iter()
+            .map(|b| radius_km(&b.name).unwrap() * 1000.0)
+            .collect();
+        let earth = sys.iter().position(|b| b.name == "Earth").unwrap();
+        let ship = crate::ship::launch(&bodies, earth, 6378.0, crate::ship::ENGINES[0]);
+        (bodies, radii, ship)
+    }
+
+    #[test]
+    fn ship_stays_in_earth_orbit_for_a_day_in_the_full_system() {
+        let (mut bodies, radii, mut ship) = system_with_ship();
+        let earth = 3;
+        let r0 = ship.pos.distance(bodies[earth].pos);
+        for _ in 0..24 {
+            let done = advance_with_ship(&mut bodies, &radii, Some(&mut ship), 3600.0);
+            assert_eq!(done, 3600.0);
+        }
+        assert!(ship.crashed_into.is_none());
+        let r = ship.pos.distance(bodies[earth].pos);
+        assert!((r - r0).abs() / r0 < 0.01, "orbit radius {r0} -> {r}");
+    }
+
+    #[test]
+    fn the_ship_does_not_move_the_planets() {
+        let (mut with, radii, mut ship) = system_with_ship();
+        let mut without = with.clone();
+        // Far out, the ship doesn't shorten the steps, so any difference would be its pull.
+        ship.pos = DVec3::new(0.0, 0.0, 1.0e3 * crate::physics::nbody::AU_M);
+        for _ in 0..10 {
+            advance_with_ship(&mut with, &radii, Some(&mut ship), 3600.0);
+            advance_with_ship(&mut without, &radii, None, 3600.0);
+        }
+        assert_eq!(with, without);
+    }
+
+    #[test]
+    fn time_runs_backwards_with_a_ship_too() {
+        let (mut bodies, radii, mut ship) = system_with_ship();
+        let start = ship.pos - bodies[3].pos;
+        advance_with_ship(&mut bodies, &radii, Some(&mut ship), 7200.0);
+        advance_with_ship(&mut bodies, &radii, Some(&mut ship), -7200.0);
+        let back = ship.pos - bodies[3].pos;
+        assert!(
+            start.distance(back) < 100.0,
+            "{} m off",
+            start.distance(back)
+        );
+    }
+
+    #[test]
+    fn a_crash_stops_the_step_there() {
+        let (mut bodies, radii, mut ship) = system_with_ship();
+        ship.vel = bodies[3].vel; // dropped from orbit height with no sideways speed
+        let done = advance_with_ship(&mut bodies, &radii, Some(&mut ship), 86_400.0);
+        assert_eq!(ship.crashed_into, Some(3));
+        assert!(done < 3600.0, "stopped at impact, {done} s in");
     }
 
     fn sun_and_comet(periapsis_au: f64) -> Vec<Body> {
