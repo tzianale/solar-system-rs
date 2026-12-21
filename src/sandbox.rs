@@ -5,7 +5,7 @@ use crate::explorer::{MAX_RATE, MIN_RATE, SimClock, advance};
 use crate::physics::DVec3;
 use crate::physics::kepler::date_from_days;
 use crate::physics::nbody::{AU_M, Body, solar_system_initial, step};
-use crate::scale::AU_TO_WORLD;
+use crate::scale::{AU_TO_WORLD, SizeMode, display_radius, moon_display_offset};
 use crate::scene::{
     BodyMarker, BodySpawner, LineColor, Selected, body_rotation, default_color, radius_km,
 };
@@ -100,11 +100,49 @@ pub struct SandboxWorld {
     pub names: Vec<String>,
     pub bodies: Vec<Body>,
     pub entities: Vec<Entity>,
+    /// For moons, the planet entity they are drawn around.
+    pub parents: Vec<Option<Entity>>,
+    /// True radius of each body, km.
+    pub radii_km: Vec<f64>,
 }
 
 impl SandboxWorld {
     fn index_of(&self, entity: Entity) -> Option<usize> {
         self.entities.iter().position(|&e| e == entity)
+    }
+
+    pub fn push(
+        &mut self,
+        name: String,
+        body: Body,
+        entity: Entity,
+        parent: Option<Entity>,
+        radius_km: f64,
+    ) {
+        self.names.push(name);
+        self.bodies.push(body);
+        self.entities.push(entity);
+        self.parents.push(parent);
+        self.radii_km.push(radius_km);
+    }
+
+    /// Remove body `i`; any moons of it become free bodies.
+    pub fn remove(&mut self, i: usize) {
+        let gone = self.entities[i];
+        self.names.remove(i);
+        self.bodies.remove(i);
+        self.entities.remove(i);
+        self.parents.remove(i);
+        self.radii_km.remove(i);
+        for p in &mut self.parents {
+            if *p == Some(gone) {
+                *p = None;
+            }
+        }
+    }
+
+    pub fn parent_index(&self, i: usize) -> Option<usize> {
+        self.parents[i].and_then(|p| self.index_of(p))
     }
 }
 
@@ -134,10 +172,9 @@ fn handle_add_body(
             req.color,
             req.body.pos,
             false,
+            true,
         );
-        world.names.push(req.name.clone());
-        world.bodies.push(req.body);
-        world.entities.push(e);
+        world.push(req.name.clone(), req.body, e, None, radius);
     }
 }
 
@@ -189,17 +226,21 @@ fn spawn_sandbox_body(
     color: Color,
     pos: DVec3,
     builtin: bool,
+    trail: bool,
 ) -> Entity {
     let e = if builtin {
         spawner.spawn(name, radius_km, color)
     } else {
         spawner.spawn_custom(name, radius_km, color)
     };
-    spawner.commands.entity(e).insert((
+    let mut entity = spawner.commands.entity(e);
+    entity.insert((
         Transform::from_translation(to_world(pos)),
-        Trail::default(),
         DespawnOnExit(AppState::Sandbox),
     ));
+    if trail {
+        entity.insert(Trail::default());
+    }
     e
 }
 
@@ -207,8 +248,9 @@ fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
     let clock = SimClock::now();
     spawner.commands.insert_resource(clock);
     *world = SandboxWorld::default();
-    for (name, body) in solar_system_initial(clock.days_since_j2000) {
+    for InitialBody { name, body, parent } in solar_system_with_moons(clock.days_since_j2000) {
         let radius = radius_km(&name).unwrap_or(3000.0);
+        let is_moon = parent.is_some();
         let e = spawn_sandbox_body(
             &mut spawner,
             &name,
@@ -216,11 +258,63 @@ fn setup(mut spawner: BodySpawner, mut world: ResMut<SandboxWorld>) {
             default_color(&name),
             body.pos,
             true,
+            !is_moon,
         );
-        world.names.push(name);
-        world.bodies.push(body);
-        world.entities.push(e);
+        let parent = parent
+            .and_then(|p| world.names.iter().position(|n| *n == p))
+            .map(|i| world.entities[i]);
+        world.push(name, body, e, parent, radius);
     }
+}
+
+/// A body of the starting system and, for moons, the planet it orbits.
+#[derive(Debug, Clone)]
+pub struct InitialBody {
+    pub name: String,
+    pub body: Body,
+    pub parent: Option<String>,
+}
+
+/// The moons simulated in Sandbox. Phobos and Deimos are left out: their hours-long
+/// orbits would force tiny steps on the whole system.
+pub const SANDBOX_MOONS: [&str; 6] = ["Moon", "Io", "Europa", "Ganymede", "Callisto", "Titan"];
+
+/// The real solar system with its major moons (SI units), total momentum zero.
+pub fn solar_system_with_moons(days_since_j2000: f64) -> Vec<InitialBody> {
+    use crate::physics::moons::{moon, moon_offset_km};
+    let mut out: Vec<InitialBody> = solar_system_initial(days_since_j2000)
+        .into_iter()
+        .map(|(name, body)| InitialBody {
+            name,
+            body,
+            parent: None,
+        })
+        .collect();
+    for name in SANDBOX_MOONS {
+        let m = moon(name).expect("sandbox moon has elements");
+        let Some(parent) = out.iter().find(|b| b.name == m.parent).map(|b| b.body) else {
+            continue;
+        };
+        let pos = moon_offset_km(m, days_since_j2000) * 1000.0;
+        let h = 0.01;
+        let vel = (moon_offset_km(m, days_since_j2000 + h)
+            - moon_offset_km(m, days_since_j2000 - h))
+            * 1000.0
+            / (2.0 * h * 86_400.0);
+        out.push(InitialBody {
+            name: name.to_string(),
+            body: Body {
+                pos: parent.pos + pos,
+                vel: parent.vel + vel,
+                mass: m.mass_kg,
+            },
+            parent: Some(m.parent.to_string()),
+        });
+    }
+    // Re-balance the Sun so the whole system, moons included, has zero momentum.
+    let momentum: DVec3 = out[1..].iter().map(|b| b.body.vel * b.body.mass).sum();
+    out[0].body.vel = -momentum / out[0].body.mass;
+    out
 }
 
 /// Advance the bodies by up to `sim_secs`, shrinking the step near close encounters.
@@ -280,15 +374,32 @@ fn simulate(time: Res<Time>, mut clock: ResMut<SimClock>, mut world: ResMut<Sand
 
 fn place_bodies(
     clock: Res<SimClock>,
+    mode: Res<SizeMode>,
     world: Res<SandboxWorld>,
     mut transforms: Query<(&BodyMarker, &mut Transform)>,
 ) {
-    for (body, &entity) in world.bodies.iter().zip(&world.entities) {
-        if let Ok((marker, mut t)) = transforms.get_mut(entity) {
-            t.translation = to_world(body.pos);
-            if marker.builtin {
-                t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
+    for (i, (body, &entity)) in world.bodies.iter().zip(&world.entities).enumerate() {
+        let Ok((marker, mut t)) = transforms.get_mut(entity) else {
+            continue;
+        };
+        t.translation = match world.parent_index(i) {
+            // Moons are drawn around their planet, pushed out in Enlarged mode.
+            Some(p) => {
+                let parent = world.bodies[p];
+                let offset_km = ((body.pos - parent.pos) / 1000.0).to_array();
+                let parent_r = display_radius(world.radii_km[p], false, *mode);
+                to_world(parent.pos)
+                    + Vec3::from_array(moon_display_offset(
+                        offset_km,
+                        world.radii_km[p],
+                        parent_r,
+                        *mode,
+                    ))
             }
+            None => to_world(body.pos),
+        };
+        if marker.builtin {
+            t.rotation = body_rotation(&marker.name, clock.days_since_j2000);
         }
     }
 }
@@ -452,9 +563,7 @@ fn sandbox_ui(
                     && let Some(i) = removable
                 {
                     commands.entity(world.entities[i]).despawn();
-                    world.names.remove(i);
-                    world.bodies.remove(i);
-                    world.entities.remove(i);
+                    world.remove(i);
                     selected.0 = None;
                 }
             });
@@ -555,6 +664,55 @@ mod tests {
     }
 
     #[test]
+    fn moons_stay_bound_for_a_year() {
+        let sys = solar_system_with_moons(0.0);
+        let idx = |n: &str| sys.iter().position(|b| b.name == n).unwrap();
+        assert_eq!(sys[idx("Moon")].parent.as_deref(), Some("Earth"));
+        let mut bodies: Vec<Body> = sys.iter().map(|b| b.body).collect();
+        let (earth, moon, jup, io) = (idx("Earth"), idx("Moon"), idx("Jupiter"), idx("Io"));
+        for _ in 0..365 {
+            advance_bodies(&mut bodies, 86_400.0);
+        }
+        let em = bodies[earth].pos.distance(bodies[moon].pos) / 1000.0;
+        assert!((350_000.0..420_000.0).contains(&em), "Earth–Moon {em} km");
+        let ji = bodies[jup].pos.distance(bodies[io].pos) / 1000.0;
+        assert!((410_000.0..435_000.0).contains(&ji), "Jupiter–Io {ji} km");
+    }
+
+    #[test]
+    fn system_with_moons_has_zero_momentum() {
+        let p: DVec3 = solar_system_with_moons(0.0)
+            .iter()
+            .map(|b| b.body.vel * b.body.mass)
+            .sum();
+        assert!(p.length() < 1e20, "{p}");
+    }
+
+    #[test]
+    fn removing_a_planet_frees_its_moons() {
+        let mut w = SandboxWorld::default();
+        let b = Body {
+            pos: DVec3::ZERO,
+            vel: DVec3::ZERO,
+            mass: 1.0,
+        };
+        let (sun, earth, moon) = (
+            Entity::from_raw_u32(1).unwrap(),
+            Entity::from_raw_u32(2).unwrap(),
+            Entity::from_raw_u32(3).unwrap(),
+        );
+        w.push("Sun".into(), b, sun, None, 696_000.0);
+        w.push("Earth".into(), b, earth, None, 6378.0);
+        w.push("Moon".into(), b, moon, Some(earth), 1737.4);
+        assert_eq!(w.parent_index(2), Some(1));
+        w.remove(1);
+        assert_eq!(w.names, vec!["Sun".to_string(), "Moon".to_string()]);
+        assert_eq!(w.parents, vec![None, None]);
+        assert_eq!(w.radii_km, vec![696_000.0, 1737.4]);
+        assert_eq!(w.parent_index(1), None);
+    }
+
+    #[test]
     fn close_flyby_conserves_energy() {
         use crate::physics::nbody::total_energy;
         // Grazes the Sun at 0.005 AU (~600 km/s at periapsis) a few times in a year.
@@ -603,7 +761,9 @@ mod tests {
         .init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>()
         .init_resource::<ButtonInput<KeyCode>>()
         .init_resource::<Selected>()
+        .init_resource::<SizeMode>()
         .add_plugins((AppStatePlugin, SandboxPlugin));
+        let start = 10 + SANDBOX_MOONS.len();
         let go = |app: &mut App, s: AppState| {
             app.world_mut().resource_mut::<NextState<AppState>>().set(s);
             app.update();
@@ -616,7 +776,7 @@ mod tests {
                 .count()
         };
         go(&mut app, AppState::Sandbox);
-        assert_eq!(count(&mut app), 10);
+        assert_eq!(count(&mut app), start);
         app.world_mut().write_message(AddBody {
             name: "Extra".into(),
             body: Body {
@@ -628,13 +788,17 @@ mod tests {
             color: Color::WHITE,
         });
         app.update();
-        assert_eq!(count(&mut app), 11);
+        assert_eq!(count(&mut app), start + 1);
         go(&mut app, AppState::Menu);
         assert_eq!(count(&mut app), 0, "bodies despawned on leaving");
         assert!(app.world().resource::<SandboxWorld>().bodies.is_empty());
         go(&mut app, AppState::Sandbox);
-        assert_eq!(count(&mut app), 10, "fresh solar system, added body gone");
-        assert_eq!(app.world().resource::<SandboxWorld>().bodies.len(), 10);
+        assert_eq!(
+            count(&mut app),
+            start,
+            "fresh solar system, added body gone"
+        );
+        assert_eq!(app.world().resource::<SandboxWorld>().bodies.len(), start);
     }
 
     #[test]

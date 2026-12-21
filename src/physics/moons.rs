@@ -29,6 +29,9 @@ pub struct MoonElements {
     pub radius_km: f64,
     pub mass_kg: f64,
     pub plane: Plane,
+    /// Axial tilt of the parent (degrees) for `ParentEquator` moons; tilts the orbit with
+    /// the planet's equator the same way the planet's spin axis is tilted (about Z).
+    pub ref_tilt_deg: f64,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -42,6 +45,7 @@ const fn m(
     m0_deg: f64,
     radius_km: f64,
     mass_kg: f64,
+    ref_tilt_deg: f64,
 ) -> MoonElements {
     MoonElements {
         name,
@@ -58,6 +62,7 @@ const fn m(
         radius_km,
         mass_kg,
         plane: Plane::ParentEquator,
+        ref_tilt_deg,
     }
 }
 
@@ -77,18 +82,19 @@ static MOONS: [MoonElements; 8] = [
         radius_km: 1737.4,
         mass_kg: 7.342e22,
         plane: Plane::Ecliptic,
+        ref_tilt_deg: 0.0,
     },
     m(
-        "Phobos", "Mars", 9376.0, 0.0151, 1.08, 0.318_91, 92.5, 11.27, 1.0659e16,
+        "Phobos", "Mars", 9376.0, 0.0151, 1.08, 0.318_91, 92.5, 11.27, 1.0659e16, 25.19,
     ),
     m(
-        "Deimos", "Mars", 23_463.2, 0.000_33, 1.79, 1.262_44, 296.2, 6.2, 1.4762e15,
+        "Deimos", "Mars", 23_463.2, 0.000_33, 1.79, 1.262_44, 296.2, 6.2, 1.4762e15, 25.19,
     ),
     m(
-        "Io", "Jupiter", 421_700.0, 0.0041, 0.05, 1.769_138, 106.077, 1821.6, 8.9319e22,
+        "Io", "Jupiter", 421_700.0, 0.0041, 0.05, 1.769_138, 106.077, 1821.6, 8.9319e22, 3.13,
     ),
     m(
-        "Europa", "Jupiter", 671_034.0, 0.009, 0.47, 3.551_181, 175.732, 1560.8, 4.7998e22,
+        "Europa", "Jupiter", 671_034.0, 0.009, 0.47, 3.551_181, 175.732, 1560.8, 4.7998e22, 3.13,
     ),
     m(
         "Ganymede",
@@ -100,6 +106,7 @@ static MOONS: [MoonElements; 8] = [
         120.559,
         2634.1,
         1.4819e23,
+        3.13,
     ),
     m(
         "Callisto",
@@ -111,6 +118,7 @@ static MOONS: [MoonElements; 8] = [
         84.445,
         2410.3,
         1.0759e23,
+        3.13,
     ),
     m(
         "Titan",
@@ -122,6 +130,7 @@ static MOONS: [MoonElements; 8] = [
         163.3,
         2574.7,
         1.3452e23,
+        26.73,
     ),
 ];
 
@@ -146,7 +155,12 @@ pub fn moon_offset_km(m: &MoonElements, days_since_j2000: f64) -> DVec3 {
     let x = (cw * co - sw * so * ci) * xp + (-sw * co - cw * so * ci) * yp;
     let y = (cw * so + sw * co * ci) * xp + (-sw * so + cw * co * ci) * yp;
     let z = (sw * si) * xp + (cw * si) * yp;
-    DVec3::new(x, z, -y)
+    let v = DVec3::new(x, z, -y);
+    if m.plane == Plane::ParentEquator {
+        glam::DQuat::from_rotation_z(m.ref_tilt_deg.to_radians()) * v
+    } else {
+        v
+    }
 }
 
 #[cfg(test)]

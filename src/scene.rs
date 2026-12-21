@@ -222,11 +222,7 @@ pub fn moon_world_offset(
     parent_display_radius: f32,
     mode: SizeMode,
 ) -> Vec3 {
-    use crate::physics::moons::{Plane, moon_offset_km};
-    let mut km = moon_offset_km(m, days_since_j2000);
-    if m.plane == Plane::ParentEquator {
-        km = axial_tilt(m.parent).as_dquat() * km;
-    }
+    let km = crate::physics::moons::moon_offset_km(m, days_since_j2000);
     Vec3::from_array(crate::scale::moon_display_offset(
         km.to_array(),
         parent_radius_km,
